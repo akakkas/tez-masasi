@@ -1016,7 +1016,13 @@ function sesSonuc(e) {
         if (ANDROID && sonFinal && tam.toLocaleLowerCase('tr-TR') === sonFinal.toLocaleLowerCase('tr-TR')) continue;
         sonFinal = tam;
         if (!t.trim()) continue;
-        if (/(^|\s)yeni paragraf(?=\s|$)/iu.test(t)) {
+        if (/(^|\s)yeni satır(?=\s|$)/iu.test(t) && !/(^|\s)yeni paragraf(?=\s|$)/iu.test(t)) {
+          const parcalar = t.split(/(?:^|\s)yeni satır(?=\s|$)/iu);
+          parcalar.forEach((p, j) => {
+            if (p.trim()) editor.chain().focus().insertContent(sesDuzelt(p, imlecOncesi())).run();
+            if (j < parcalar.length - 1) editor.chain().focus().setHardBreak().run();
+          });
+        } else if (/(^|\s)yeni paragraf(?=\s|$)/iu.test(t)) {
           const parcalar = t.split(/(?:^|\s)yeni paragraf(?=\s|$)/iu);
           parcalar.forEach((p, j) => {
             if (p.trim()) editor.chain().focus().insertContent(sesDuzelt(p, imlecOncesi())).run();
@@ -1060,6 +1066,7 @@ function arayuz() {
       <select id="blok-turu" aria-label="Paragraf türü">
         <option value="0">Normal metin</option><option value="1">Bölüm başlığı</option><option value="2">Alt başlık</option><option value="3">Alt-alt başlık</option>
       </select>
+      <button data-komut="paragraf" title="Yeni paragraf (Enter)" aria-label="Yeni paragraf">¶</button>
       <button data-komut="bold" title="Kalın (Ctrl+B)"><b>K</b></button>
       <button data-komut="italic" title="İtalik (Ctrl+I)"><i>İ</i></button>
       <button data-komut="underline" title="Altı çizili (Ctrl+U)"><u>A</u></button>
@@ -1079,7 +1086,7 @@ function arayuz() {
       <span id="durum" class="durum">Açılıyor…</span>
     </div>
   </header>
-  <div id="ses-bant" class="ses-bant" hidden><span class="nokta"></span> Dinliyorum… <span id="ses-gecici"></span><label class="kutu kucuk"><input type="checkbox" id="oto-nokta"> Duraklayınca nokta koy</label><span class="soluk kucuk">Komutlar: nokta · virgül · iki nokta · soru işareti · ünlem · tırnak aç/kapat · parantez aç/kapat · yeni paragraf · dipnot</span></div>
+  <div id="ses-bant" class="ses-bant" hidden><span class="nokta"></span> Dinliyorum… <span id="ses-gecici"></span><label class="kutu kucuk"><input type="checkbox" id="oto-nokta"> Duraklayınca nokta koy</label><span class="soluk kucuk">Komutlar: nokta · virgül · iki nokta · soru işareti · ünlem · tırnak aç/kapat · parantez aç/kapat · yeni paragraf · yeni satır · dipnot</span></div>
   <div class="govde">
     <aside class="panel sol" id="p-plan" aria-label="Tez planı">
       <div class="panel-baslik">TEZ PLANI</div>
@@ -1146,6 +1153,7 @@ function komut(k) {
     case 'drive': drivePenceresi(); break;
     case 'yardim': tanitim(); break;
     case 'ses': sesBaslat(); break;
+    case 'paragraf': c.splitBlock().run(); break;
     case 'bold': c.toggleBold().run(); break;
     case 'italic': c.toggleItalic().run(); break;
     case 'underline': c.toggleUnderline().run(); break;
