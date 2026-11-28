@@ -100,7 +100,7 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
         pageBreakBefore: yeni,
         spacing: { before: 240, after: 120, line: SATIR_1 },
         indent: lv === 1 ? undefined : { firstLine: CM },
-        keepNext: true,
+        keepNext: lv > 1,
         children: satirIci(n.content, 24, true),
       }));
     } else if (n.type === 'paragraph') {
@@ -174,8 +174,8 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
     ortaBaslik(buyuk(p.baslikEn || '')),
     ...metinParagraflari(p.abstract),
     new Paragraph({ spacing: { before: 240 }, children: [run('Keywords: ', { b: true }), run(p.keywords || '')] }),
-    new Paragraph({ pageBreakBefore: true, children: [] }),
-    new TableOfContents('İÇİNDEKİLER', { hyperlink: true, headingStyleRange: '1-3' }),
+    ortaBaslik('İÇİNDEKİLER', { yeniSayfa: true }),
+    new TableOfContents('İçindekiler', { hyperlink: true, headingStyleRange: '1-3' }),
   );
   const kis = (p.kisaltmalar || []).filter((k) => k.k && k.a).sort((a, b) => a.k.localeCompare(b.k, 'tr'));
   if (kis.length) {
