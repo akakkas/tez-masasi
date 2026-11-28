@@ -145,3 +145,4 @@ figure.sekil img{max-width:100%;display:inline-block}
 .sekil-onizleme{border:1px dashed var(--cizgi);border-radius:10px;min-height:80px;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center}
 .sekil-onizleme img{max-width:100%;max-height:280px;object-fit:contain}
 input[type=range]{min-height:auto;padding:0;border:0}
+.kayit-hata{position:sticky;top:0;z-index:70;background:#B3261E;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;font-weight:600}.kayit-hata span{flex:1}.kayit-hata .kucuk-btn{color:#fff}

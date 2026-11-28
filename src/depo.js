@@ -1,6 +1,7 @@
 // Cihaz içi kayıt (IndexedDB). İnternet olmadan da çalışır.
 const DB = 'tez-masasi';
-const VER = 1;
+const VER = 2;
+const EN_FAZLA_SURUM = 30;
 
 function ac() {
   return new Promise((res, rej) => {
@@ -9,6 +10,8 @@ function ac() {
       const db = r.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('surumler')) db.createObjectStore('surumler', { keyPath: 'zaman' });
+      // Sürüm listesi için hafif özet (tam veriyi belleğe almadan listelemek için)
+      if (!db.objectStoreNames.contains('surumOzet')) db.createObjectStore('surumOzet', { keyPath: 'zaman' });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -18,38 +21,56 @@ function ac() {
 let dbP = null;
 const db = () => (dbP ||= ac());
 
-function islem(store, mod, fn) {
+function islem(stores, mod, fn) {
   return db().then((d) => new Promise((res, rej) => {
-    const tx = d.transaction(store, mod);
-    const st = tx.objectStore(store);
-    const out = fn(st);
+    const tx = d.transaction(stores, mod);
+    const out = fn(tx);
     tx.oncomplete = () => res(out && 'result' in out ? out.result : out);
     tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error);
   }));
 }
 
-export const oku = (k) => islem('kv', 'readonly', (st) => st.get(k));
-export const yaz = (k, v) => islem('kv', 'readwrite', (st) => st.put(v, k));
+export const oku = (k) => islem('kv', 'readonly', (tx) => tx.objectStore('kv').get(k));
+export const yaz = (k, v) => islem('kv', 'readwrite', (tx) => tx.objectStore('kv').put(v, k));
+
+const kelimeSay = (doc) => {
+  let n = 0;
+  const g = (x) => { if (x.text) n += x.text.trim().split(/\s+/).filter(Boolean).length; (x.content || []).forEach(g); };
+  if (doc) g(doc);
+  return n;
+};
 
 export async function surumEkle(veri, etiket) {
   const zaman = Date.now();
-  await islem('surumler', 'readwrite', (st) => st.put({ zaman, etiket: etiket || '', veri }));
-  const hepsi = await surumler();
-  if (hepsi.length > 40) {
-    const silinecek = hepsi.slice(40);
-    await islem('surumler', 'readwrite', (st) => silinecek.forEach((s) => st.delete(s.zaman)));
+  await islem(['surumler', 'surumOzet'], 'readwrite', (tx) => {
+    tx.objectStore('surumler').put({ zaman, etiket: etiket || '', veri });
+    tx.objectStore('surumOzet').put({ zaman, etiket: etiket || '', kelime: kelimeSay(veri && veri.doc) });
+  });
+  // fazlalığı sadece anahtarlarla bul ve sil (tam veriyi belleğe almadan)
+  const anahtarlar = await islem('surumOzet', 'readonly', (tx) => tx.objectStore('surumOzet').getAllKeys());
+  const sirali = (anahtarlar || []).sort((a, b) => b - a);
+  if (sirali.length > EN_FAZLA_SURUM) {
+    const sil = sirali.slice(EN_FAZLA_SURUM);
+    await islem(['surumler', 'surumOzet'], 'readwrite', (tx) => sil.forEach((z) => { tx.objectStore('surumler').delete(z); tx.objectStore('surumOzet').delete(z); }));
   }
 }
 
+// Liste: sadece özet (zaman, etiket, kelime)
 export async function surumler() {
-  const list = await islem('surumler', 'readonly', (st) => st.getAll());
-  return (list || []).sort((a, b) => b.zaman - a.zaman);
+  let list = await islem('surumOzet', 'readonly', (tx) => tx.objectStore('surumOzet').getAll());
+  if (!list || !list.length) {
+    // eski sürümden kalan kayıtlar (özetsiz) — bir kerelik
+    const eski = await islem('surumler', 'readonly', (tx) => tx.objectStore('surumler').getAllKeys());
+    list = (eski || []).map((z) => ({ zaman: z, etiket: '', kelime: null }));
+  }
+  return list.sort((a, b) => b.zaman - a.zaman);
 }
 
-export const surumSil = (zaman) => islem('surumler', 'readwrite', (st) => st.delete(zaman));
+export const surumGetir = (zaman) => islem('surumler', 'readonly', (tx) => tx.objectStore('surumler').get(zaman));
 
 // Tarayıcıdan kalıcı depolama izni iste (silinmeye karşı)
 export async function kaliciIste() {
-  try { if (navigator.storage && navigator.storage.persist) return await navigator.storage.persist(); } catch (e) {}
+  try { if (navigator.storage && navigator.storage.persist) return await navigator.storage.persist(); } catch (e) { /* */ }
   return false;
 }

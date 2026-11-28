@@ -1,7 +1,7 @@
 import { Editor, Node, Mark, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar } from './atif.js';
-import { oku, yaz, surumEkle, surumler, kaliciIste } from './depo.js';
+import { oku, yaz, surumEkle, surumler, surumGetir, kaliciIste } from './depo.js';
 import { wordOlustur, dipnotlariTopla } from './word.js';
 import { ocrOku } from './ocr.js';
 
@@ -29,8 +29,9 @@ const VARSAYILAN_DOC = {
   ],
 };
 
+const VARSAYILAN_PROJE = () => ({ baslik: '', baslikEn: '', yazar: '', danisman: '', anabilim: 'Kamu Hukuku', bilimDali: '', sehir: 'Konya', yil: String(new Date().getFullYear()), onsoz: '', ozet: '', anahtar: '', abstract: '', keywords: '', kisaltmalar: [], destek: '' });
 const S = {
-  proje: { baslik: '', baslikEn: '', yazar: '', danisman: '', anabilim: 'Kamu Hukuku', bilimDali: '', sehir: 'Konya', yil: String(new Date().getFullYear()), onsoz: '', ozet: '', anahtar: '', abstract: '', keywords: '', kisaltmalar: [] },
+  proje: VARSAYILAN_PROJE(),
   kaynaklar: [],
   imlec: 1,
   guncelleme: 0,
@@ -103,23 +104,54 @@ const Ham = Mark.create({
 
 // ---------- kayıt ----------
 let kayitZamanlayici = null;
+let kirli = false;
+let sonKayit = 0; // bu sekmenin bildiği en son kayıt zamanı
+const kanal = (() => { try { return new BroadcastChannel('tez-masasi'); } catch (e) { return null; } })();
 function kaydetPlanla() {
+  kirli = true;
   durum('Kaydediliyor…');
   clearTimeout(kayitZamanlayici);
   kayitZamanlayici = setTimeout(kaydetSimdi, 700);
 }
 async function kaydetSimdi() {
   clearTimeout(kayitZamanlayici);
-  S.guncelleme = Date.now();
-  S.imlec = editor ? editor.state.selection.from : 1;
-  const veri = { ...S, doc: editor.getJSON() };
+  if (!kirli || !editor) return;
   try {
-    await yaz('proje', veri);
+    // Başka sekme/pencere bu arada daha yeni kaydettiyse üzerine yazma
+    const db = await oku('proje');
+    if (db && db.guncelleme > sonKayit) {
+      await surumEkle({ ...S, doc: editor.getJSON() }, 'Başka pencereyle çakışan değişiklikler');
+      kirli = false;
+      kayitHatasi('Tez başka bir pencerede/sekmede değiştirilmiş. Bu penceredeki değişiklikler "Sürümler"e kaydedildi. Lütfen sayfayı yenileyin.');
+      return;
+    }
+    S.guncelleme = Date.now();
+    S.imlec = editor.state.selection.from;
+    await yaz('proje', { ...S, doc: editor.getJSON() });
+    sonKayit = S.guncelleme;
+    kirli = false;
+    if (kanal) kanal.postMessage({ guncelleme: sonKayit });
     durum('Kaydedildi ' + new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }), true);
+    if (window.__driveDegisti) window.__driveDegisti();
   } catch (e) {
-    durum('KAYIT HATASI — yedek indirin!', false, true);
+    console.error(e);
+    kayitHatasi('KAYIT YAPILAMADI (cihaz hafızası dolu olabilir). Hemen Yedek → Yedeği indir yapın.');
   }
 }
+function kayitHatasi(t) {
+  durum(t.slice(0, 40), false, true);
+  let el = $('#kayit-hata');
+  if (!el) { el = document.createElement('div'); el.id = 'kayit-hata'; el.className = 'kayit-hata'; document.body.prepend(el); }
+  el.innerHTML = `<span></span><button class="kucuk-btn" aria-label="Kapat">✕</button>`;
+  el.firstChild.textContent = t;
+  el.lastChild.onclick = () => el.remove();
+}
+if (kanal) kanal.onmessage = async (e) => {
+  if (!editor || !e.data || e.data.guncelleme <= sonKayit) return;
+  if (kirli) { kayitHatasi('Tez başka bir pencerede de açık ve orada değiştirildi. Karışıklık olmaması için tek pencerede çalışın.'); return; }
+  const v = await oku('proje');
+  if (v) { veriyiYukle(v, true); sonKayit = v.guncelleme; durum('Diğer pencereden güncellendi', true); }
+};
 function durum(t, ok, hata) {
   const el = $('#durum');
   if (!el) return;
@@ -131,21 +163,34 @@ window.addEventListener('beforeunload', () => { if (editor) kaydetSimdi(); });
 
 // ---------- modal ----------
 const yigin = [];
+let geriBekleyen = 0;
 function modalAc(html, kur) {
   const kap = document.createElement('div');
   kap.className = 'modal-arka';
   kap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(kap);
   yigin.push(kap);
-  const kapat = () => { kap.remove(); yigin.splice(yigin.indexOf(kap), 1); };
+  try { history.pushState({ modal: true }, ''); } catch (e) {}
+  let kapandi = false;
+  const kapat = (geriden) => {
+    if (kapandi) return;
+    kapandi = true;
+    kap.remove(); yigin.splice(yigin.indexOf(kap), 1);
+    if (geriden !== true) { try { if (history.state && history.state.modal) { geriBekleyen++; history.back(); } } catch (e) { /* */ } }
+  };
+  kap.__kapat = kapat;
   kap.addEventListener('mousedown', (e) => { if (e.target === kap) kapat(); });
-  $$('[data-kapat]', kap).forEach((b) => b.addEventListener('click', kapat));
+  $$('[data-kapat]', kap).forEach((b) => b.addEventListener('click', () => kapat()));
   if (kur) kur($('.modal', kap), kapat);
   const ilk = $('input, textarea, select', kap);
   if (ilk && window.innerWidth > 700) setTimeout(() => ilk.focus(), 30);
   return kapat;
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && yigin.length) yigin[yigin.length - 1].remove() || yigin.pop(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && yigin.length) yigin[yigin.length - 1].__kapat(); });
+window.addEventListener('popstate', () => {
+  if (geriBekleyen > 0) { geriBekleyen--; return; } // kendi kapattığımız pencerenin geri adımı
+  if (yigin.length) yigin[yigin.length - 1].__kapat(true);
+});
 
 function onay(mesaj, evet = 'Evet', hayir = 'Vazgeç') {
   return new Promise((res) => {
@@ -252,7 +297,7 @@ function kaynakSecenekleri(secili) {
     const ks = S.kaynaklar.filter((s) => s.tur === t).sort((a, b) => duzMetin(kaynakcaParcalari(a)).localeCompare(duzMetin(kaynakcaParcalari(b)), 'tr'));
     if (!ks.length) return '';
     return `<optgroup label="${esc(TURLER[t])}">${ks.map((s) => {
-      const et = s.tur === 'karar' ? duzMetin(kaynakcaParcalari(s)) : `${kisaYazar(s) || '—'} · ${s.baslik || ''}`;
+      const et = ['karar', 'basvuru', 'mevzuat'].includes(s.tur) ? duzMetin(kaynakcaParcalari(s)) : `${kisaYazar(s) || '—'} · ${s.baslik || ''}`;
       return `<option value="${s.id}"${s.id === secili ? ' selected' : ''}>${esc(et.length > 90 ? et.slice(0, 88) + '…' : et)}</option>`;
     }).join('')}</optgroup>`;
   }).join('');
@@ -292,7 +337,7 @@ function dipnotPenceresi(pos, veri) {
           </div>
           <input type="search" class="filtre" placeholder="Kaynaklarda ara…" data-filtre>
           <select data-f="sourceId" aria-label="Kaynak">${kaynakSecenekleri(k.sourceId)}</select>
-          <label class="alan dar">Sayfa <input data-f="sayfa" inputmode="text" value="${esc(k.sayfa)}" placeholder="ör. 45 veya 45-47"></label>
+          <label class="alan dar">Sayfa / § / madde <input data-f="sayfa" inputmode="text" value="${esc(k.sayfa)}" placeholder="45 · m. 141, N. 12 · § 50"></label>
           <label class="kutu"><input type="checkbox" data-aktaran ${k.aktaran ? 'checked' : ''}> Aktaran (bu kaynağı başka bir eserden aktarıyorum)</label>
           ${k.aktaran ? `<div class="aktaran">
             <select data-af="sourceId" aria-label="Aktaran kaynak">${kaynakSecenekleri(k.aktaran.sourceId)}</select>
@@ -355,7 +400,7 @@ function dipnotPenceresi(pos, veri) {
       if (!v.kalemler.length && !v.aciklama.trim()) { bildir('Bir kaynak seçin ya da açıklama yazın.'); return; }
       const eksikSayfa = v.kalemler.some((k) => {
         const s = S.kaynaklar.find((x) => x.id === k.sourceId);
-        return s && !['karar', 'internet'].includes(s.tur) && !String(k.sayfa || '').trim();
+        return s && !['karar', 'internet', 'basvuru', 'mevzuat'].includes(s.tur) && !String(k.sayfa || '').trim();
       });
       const bitir = () => {
         if (duzenle) {
@@ -504,12 +549,15 @@ function ocrPenceresi() {
 }
 
 // ---------- kaynak penceresi ----------
+const MAHKEMELER = ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlık Mahkemesi', 'Bölge Adliye Mahkemesi', 'Bölge İdare Mahkemesi', 'Y.', 'Dnş.', 'AYM', 'BAM', 'BİM', ''];
 const ALANLAR = {
-  kitap: [['baslik', 'Eser adı'], ['kisaAd', 'Kısa ad (aynı yazarın birden çok eseri varsa)'], ['cilt', 'Cilt'], ['baski', 'Baskı', 'ör. 5. Bası'], ['cevirmen', 'Çeviren'], ['editor', 'Editör'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
+  kitap: [['baslik', 'Eser adı'], ['kisaAd', 'Kısa ad (aynı yazarın birden çok eseri varsa)'], ['kurum', 'Kurum (yazar yerine kurum ise)', 'ör. Kişisel Verileri Koruma Kurumu'], ['cilt', 'Cilt', 'ör. 2'], ['ciltAdi', 'Cildin adı', 'ör. İstisna (Eser) ve Vekâlet Sözleşmeleri'], ['baski', 'Baskı', 'ör. 7. Baskı'], ['cevirmen', 'Çeviren'], ['editor', 'Editör', 'SOYADI, Adı'], ['yayinevi', 'Yayınevi'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
   makale: [['baslik', 'Makale adı'], ['kisaAd', 'Kısa ad'], ['dergi', 'Dergi adı'], ['cilt', 'Cilt'], ['sayi', 'Sayı'], ['yil', 'Yıl'], ['sayfaAraligi', 'Sayfa aralığı', 'ör. 101-140']],
-  bolum: [['baslik', 'Bölüm adı'], ['kisaAd', 'Kısa ad'], ['kitapBaslik', 'Kitap adı'], ['editor', 'Editör(ler)'], ['baski', 'Baskı'], ['sehir', 'Şehir'], ['yil', 'Yıl'], ['sayfaAraligi', 'Sayfa aralığı']],
-  tez: [['baslik', 'Tez adı'], ['kisaAd', 'Kısa ad'], ['tezTuru', 'Tez türü', '', ['Doktora Tezi', 'Yüksek Lisans Tezi']], ['universite', 'Üniversite'], ['enstitu', 'Enstitü'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
-  karar: [['mahkeme', 'Mahkeme', '', ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlık Mahkemesi', 'Bölge Adliye Mahkemesi', 'Bölge İdare Mahkemesi', 'AİHM']], ['daire', 'Daire / Kurul', 'ör. 4. Ceza Dairesi, Ceza Genel Kurulu'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy'], ['esas', 'Esas no', 'yıl/no'], ['karar', 'Karar no', 'yıl/no'], ['yayin', 'Yayın kaynağı', '', ['UYAP-Mevzuat', 'Kazancı', 'YKD', 'Lexpera', 'Legalbank', 'AYM Kararlar Bilgi Bankası', 'Resmî Gazete', '']]],
+  bolum: [['baslik', 'Bölüm / makale adı'], ['kisaAd', 'Kısa ad'], ['kitapBaslik', 'Kitap / armağan adı'], ['sayfaAraligi', 'Sayfa aralığı'], ['editor', 'Editör(ler)', 'SOYADI, Adı'], ['baski', 'Baskı'], ['yayinevi', 'Yayınevi'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
+  tez: [['baslik', 'Tez adı'], ['kisaAd', 'Kısa ad'], ['tezTuru', 'Tez türü', '', ['Doktora Tezi', 'Yüksek Lisans Tezi']], ['universite', 'Üniversite'], ['enstitu', 'Enstitü'], ['yayinevi', 'Yayınevi (yayımlanmışsa)'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
+  karar: [['mahkeme', 'Mahkeme', '', MAHKEMELER], ['il', 'İl (BAM/BİM için)', 'ör. İstanbul'], ['daire', 'Daire / Kurul', 'ör. 4. CD veya 2.HD.'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy'], ['esas', 'Esas no', 'yıl/no'], ['karar', 'Karar no', 'yıl/no'], ['rg', 'Resmî Gazete (AYM norm denetimi)', 'gg.aa.yyyy/sayı'], ['yayin', 'Yayın kaynağı', '', ['UYAP-Mevzuat', 'Kazancı', 'YKD.', 'Lexpera', 'Legalbank', 'AYM Kararlar Bilgi Bankası', '']], ['yayinDetay', 'Yayın ayrıntısı (dergi ise)', 'ör. C. 26, S. 4, 2000, s. 525-527']],
+  basvuru: [['mahkeme', 'Mahkeme', '', ['AYM', 'AİHM']], ['basvuruAdi', 'Başvuru adı', 'ör. Mehmet Yılmaz Başvurusu / Öcalan/Türkiye'], ['bNo', 'Başvuru no (B. No)', 'ör. 2013/1234'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy']],
+  mevzuat: [['no', 'Kanun no', 'ör. 5271'], ['baslik', 'Kanunun adı', 'ör. Ceza Muhakemesi Kanunu'], ['rgTarih', 'RG tarihi', 'gg.aa.yyyy'], ['rgSayi', 'RG sayısı']],
   internet: [['kurum', 'Kurum (yazar yoksa)'], ['baslik', 'Sayfa başlığı'], ['kisaAd', 'Kısa ad'], ['url', 'Adres (URL)'], ['erisim', 'Erişim tarihi', 'gg.aa.yyyy']],
 };
 const YAZARLI = ['kitap', 'makale', 'bolum', 'tez', 'internet'];
@@ -535,7 +583,9 @@ function kaynakPenceresi(id, sonra) {
         <div class="alanlar">${alanlar.map(([f, et, ph, sec]) => sec
           ? `<label class="alan">${et}<select data-k="${f}">${sec.map((o) => `<option${(k[f] || '') === o ? ' selected' : ''} value="${esc(o)}">${o || '(yok)'}</option>`).join('')}</select></label>`
           : `<label class="alan">${et}<input data-k="${f}" value="${esc(k[f])}" placeholder="${esc(ph || '')}"></label>`).join('')}
-          ${k.tur === 'tez' ? `<label class="kutu"><input type="checkbox" data-yayimlanmis ${k.yayimlanmis ? 'checked' : ''}> Yayımlanmış tez</label>` : ''}
+          ${k.tur === 'tez' ? `<label class="kutu"><input type="checkbox" data-bayrak="yayimlanmis" ${k.yayimlanmis ? 'checked' : ''}> Yayımlanmış tez (kitap gibi gösterilir)</label>` : ''}
+          ${k.tur === 'kitap' ? `<label class="kutu"><input type="checkbox" data-bayrak="editorBasta" ${k.editorBasta ? 'checked' : ''}> Yazar yok, editör başa yazılsın</label>` : ''}
+          ${k.tur === 'basvuru' ? `<label class="kutu"><input type="checkbox" data-bayrak="buyukDaire" ${k.buyukDaire ? 'checked' : ''}> Büyük Daire / Genel Kurul kararı</label>` : ''}
         </div>
         <label class="alan">Notum (dipnota girmez — özet, hangi bölümde kullanacağım vb.)<textarea rows="2" data-k="not">${esc(k.not)}</textarea></label>
         <div class="onizleme"><span class="soluk kucuk">Kaynakçada</span><div data-onizleme></div></div>
@@ -557,7 +607,7 @@ function kaynakPenceresi(id, sonra) {
     });
     m.addEventListener('change', (e) => {
       if (e.target.dataset.k) { k[e.target.dataset.k] = e.target.value; onizle(); }
-      if (e.target.matches('[data-yayimlanmis]')) { k.yayimlanmis = e.target.checked; onizle(); }
+      if (e.target.dataset.bayrak) { k[e.target.dataset.bayrak] = e.target.checked; onizle(); }
     });
     m.addEventListener('click', async (e) => {
       const t = e.target;
@@ -573,7 +623,8 @@ function kaynakPenceresi(id, sonra) {
       if (t.matches('[data-kaydet]')) {
         if (!YAZARLI.includes(k.tur)) k.yazarlar = [];
         k.yazarlar = k.yazarlar.filter((y) => (y.soyad || '').trim() || (y.ad || '').trim());
-        if (k.tur === 'karar' ? !(k.mahkeme && (k.esas || k.karar || k.tarih)) : !(k.baslik || '').trim()) { bildir(k.tur === 'karar' ? 'Mahkeme ve en az esas/karar no ya da tarih gerekli.' : 'Başlık gerekli.'); return; }
+        const eksik = k.tur === 'karar' ? !((k.mahkeme || k.daire) && (k.esas || k.karar || k.tarih)) : k.tur === 'basvuru' ? !(k.bNo || k.basvuruAdi) : !(k.baslik || '').trim();
+        if (eksik) { bildir({ karar: 'Mahkeme/daire ve en az esas/karar no ya da tarih gerekli.', basvuru: 'Başvuru adı ya da numarası gerekli.', mevzuat: 'Kanunun adı gerekli.' }[k.tur] || 'Başlık gerekli.'); return; }
         if (mevcut) Object.assign(mevcut, k); else S.kaynaklar.push(k);
         kaydetPlanla(); hepsiniCiz(); kapat();
         if (sonra) sonra(k);
@@ -599,6 +650,7 @@ function tezBilgileriPenceresi() {
   const metin = (f, et, sayac) => `<label class="alan">${et}${sayac ? ` <span class="sayac" data-sayac="${f}"></span>` : ''}<textarea rows="5" data-p="${f}">${esc(p[f])}</textarea></label>`;
   modalAc(`<h2>Tez bilgileri ve ön sayfalar</h2>
     <div class="ikili">${alan('baslik', 'Tez başlığı (Türkçe)')}${alan('baslikEn', 'Tez başlığı (İngilizce)')}${alan('yazar', 'Hazırlayan', 'Ad SOYAD')}${alan('danisman', 'Danışman', 'Prof. Dr. Ad SOYAD')}${alan('anabilim', 'Anabilim dalı')}${alan('bilimDali', 'Bilim dalı', 'ör. Ceza ve Ceza Muhakemesi Hukuku')}${alan('sehir', 'Şehir')}${alan('yil', 'Yıl')}</div>
+    ${alan('destek', 'Destek notu (iç kapakta; ör. TÜBİTAK/BAP desteği varsa)')}
     ${metin('onsoz', 'Önsöz (isteğe bağlı)')}
     ${metin('ozet', 'Özet — en fazla 250 kelime, kaynak gösterilmez', true)}
     ${alan('anahtar', 'Anahtar kelimeler', 'virgülle ayırın')}
@@ -640,7 +692,7 @@ async function surumlerPenceresi() {
   modalAc(`<h2>Sürüm geçmişi</h2>
     <p class="soluk kucuk">Her gün ilk açılışta otomatik sürüm alınır. Önemli bir değişiklikten önce elle de sürüm kaydedin.</p>
     <div class="satir-buton"><input data-etiket placeholder="Sürüm adı (ör. danışmana gönderilen)" style="flex:1"><button class="birincil" data-kaydet>Şimdi kaydet</button></div>
-    <div class="surum-liste">${list.length ? list.map((s) => `<div class="surum"><div><b>${saat(s.zaman)}</b><div class="soluk kucuk">${esc(s.etiket || '')} · ${kelime(belgeMetni(s.veri.doc)).toLocaleString('tr-TR')} kelime</div></div><button class="ikincil kucuk" data-geri="${s.zaman}">Geri yükle</button></div>`).join('') : '<p class="soluk">Henüz sürüm yok.</p>'}</div>
+    <div class="surum-liste">${list.length ? list.map((s) => `<div class="surum"><div><b>${saat(s.zaman)}</b><div class="soluk kucuk">${esc(s.etiket || '')}${s.kelime != null ? ' · ' + s.kelime.toLocaleString('tr-TR') + ' kelime' : ''}</div></div><button class="ikincil kucuk" data-geri="${s.zaman}">Geri yükle</button></div>`).join('') : '<p class="soluk">Henüz sürüm yok.</p>'}</div>
     <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
     $('[data-kaydet]', m).onclick = async () => {
       await kaydetSimdi();
@@ -650,7 +702,8 @@ async function surumlerPenceresi() {
     m.addEventListener('click', async (e) => {
       const z = e.target.dataset.geri;
       if (!z) return;
-      const s = list.find((x) => String(x.zaman) === z);
+      const s = await surumGetir(+z);
+      if (!s) { bildir('Sürüm bulunamadı.'); return; }
       if (!(await onay(`${saat(s.zaman)} sürümüne dönülecek. Şu anki hali de önce sürüm olarak saklanacak, kaybolmaz.`, 'Geri yükle'))) return;
       await surumEkle({ ...S, doc: editor.getJSON() }, 'Geri yüklemeden önce');
       veriyiYukle(s.veri);
@@ -709,17 +762,22 @@ function yedekPenceresi() {
   });
 }
 
-function veriyiYukle(v) {
-  S.proje = { ...S.proje, ...v.proje };
+function veriyiYukle(v, sessiz) {
+  S.proje = { ...VARSAYILAN_PROJE(), ...(v.proje || {}) };
   S.kaynaklar = v.kaynaklar || [];
-  editor.commands.setContent(v.doc || VARSAYILAN_DOC);
-  kaydetPlanla();
+  // Geri al geçmişine girmesin (aksi halde "geri al" metni eski haline döndürür ama kaynaklar dönmez)
+  const yeni = editor.schema.nodeFromJSON(v.doc || VARSAYILAN_DOC);
+  const tr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, yeni.content).setMeta('addToHistory', false).setMeta('sessiz', !!sessiz);
+  editor.view.dispatch(tr);
+  if (!sessiz) kaydetPlanla();
   hepsiniCiz();
 }
 
 async function wordeAktar() {
   const ham = hamSayisi();
   if (ham && !(await onay(`Metinde ${ham} ham alıntı (sarı işaretli) var. Kendi cümlenize çevrilmemiş ya da tırnağa alınmamış alıntılar benzerlik raporunu yükseltir. Yine de aktarılsın mı?`, 'Aktar', 'Önce düzelteyim'))) return;
+  const silinmis = dipnotKonumlari().filter((d) => (d.veri.kalemler || []).some((k) => !S.kaynaklar.find((x) => x.id === k.sourceId) || (k.aktaran?.sourceId && !S.kaynaklar.find((x) => x.id === k.aktaran.sourceId)))).length;
+  if (silinmis && !(await onay(`${silinmis} dipnot silinmiş bir kaynağa atıf yapıyor; Word'de "[silinmiş kaynak]" yazacak. Yine de aktarılsın mı?`, 'Aktar', 'Önce düzelteyim'))) return;
   const bos = dipnotKonumlari().filter((d) => !(d.veri.kalemler || []).length && !(d.veri.aciklama || '').trim()).length;
   if (bos) bildir(`${bos} boş dipnot var.`);
   durum('Word dosyası hazırlanıyor…');
@@ -819,6 +877,7 @@ function sesSonuc(e) {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
       let t = r[0].transcript;
+      if (r.isFinal && yigin.length) continue; // pencere açıkken arkadaki metne yazma
       if (r.isFinal) {
         // Android Chrome sürekli modda önceki cümleyi tekrar gönderebiliyor: sadece yeni kısmı al
         const tam = t.trim();
@@ -833,6 +892,7 @@ function sesSonuc(e) {
             if (j < parcalar.length - 1) editor.chain().focus().splitBlock().run();
           });
         } else if (/^\s*dipnot\s*$/i.test(t)) {
+          sesAcik = false; try { ses.stop(); } catch (er) {} sesDurum();
           dipnotPenceresi(null, null);
         } else {
           const metin = sesDuzelt(t, imlecOncesi());
@@ -1032,10 +1092,11 @@ async function baslat() {
   let kayit = null;
   try { kayit = await oku('proje'); } catch (e) { console.error(e); }
   if (kayit) {
-    S.proje = { ...S.proje, ...kayit.proje };
+    S.proje = { ...VARSAYILAN_PROJE(), ...kayit.proje };
     S.kaynaklar = kayit.kaynaklar || [];
     S.imlec = kayit.imlec || 1;
     S.guncelleme = kayit.guncelleme || 0;
+    sonKayit = S.guncelleme;
   }
   editor = new Editor({
     element: $('#editor'),
@@ -1045,7 +1106,7 @@ async function baslat() {
     ],
     content: kayit?.doc || VARSAYILAN_DOC,
     editorProps: { attributes: { class: 'tez-metin', spellcheck: 'true', lang: 'tr' } },
-    onUpdate: () => { kaydetPlanla(); hepsiniCiz(); },
+    onUpdate: ({ transaction }) => { if (!transaction.getMeta('sessiz')) kaydetPlanla(); hepsiniCiz(); },
     onSelectionUpdate: () => { araclarGuncelle(); clearTimeout(cizZam); cizZam = setTimeout(planCiz, 250); },
   });
   window.__tez = { editor, S, sesDuzelt, otoNoktaAyarla: (v) => { otoNokta = v; } };

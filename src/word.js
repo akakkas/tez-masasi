@@ -2,7 +2,7 @@ import {
   Document, Packer, Paragraph, TextRun, FootnoteReferenceRun, AlignmentType, HeadingLevel,
   Header, PageNumber, ImageRun, NumberFormat, TableOfContents, PageBreak, TabStopType, LineRuleType,
 } from 'docx';
-import { tumDipnotlar, kaynakca, buyuk } from './atif.js';
+import { tumDipnotlar, kaynakca, buyuk, kullanilanKaynaklar } from './atif.js';
 
 const CM = 567; // 1 cm = 567 twip
 const SATIR_15 = 360; // 1,5 satır
@@ -47,11 +47,7 @@ export function dipnotlariTopla(json) {
   return list;
 }
 
-export function kullanilanKaynaklar(dipnotlar) {
-  const s = new Set();
-  dipnotlar.forEach((d) => (d.kalemler || []).forEach((k) => { if (k.sourceId) s.add(k.sourceId); if (k.aktaran?.sourceId) s.add(k.aktaran.sourceId); }));
-  return s;
-}
+export { kullanilanKaynaklar };
 
 // JPEG başlığından en/boy oku
 function resimBoyutu(b) {
@@ -85,7 +81,8 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
   // --- Gövde ---
   let dnSayac = 0;
   let sekilNo = 0;
-  const govde = [];
+  const bolumler = [[]]; // her ana bölüm ayrı Word bölümü (ilk sayfasında numara yazılmaz)
+  let govde = bolumler[0];
   let ilkBolum = true;
   const satirIci = (nodes, size, koyu) => {
     const out = [];
@@ -105,12 +102,13 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
   const blok = (n, ic = {}) => {
     if (n.type === 'heading') {
       const lv = n.attrs?.level || 1;
-      const yeni = lv === 1 && !ilkBolum;
-      if (lv === 1) ilkBolum = false;
+      if (lv === 1) {
+        if (!ilkBolum || govde.length) { govde = []; bolumler.push(govde); }
+        ilkBolum = false;
+      }
       govde.push(new Paragraph({
         heading: [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3][lv - 1],
         alignment: lv === 1 ? AlignmentType.CENTER : AlignmentType.JUSTIFIED,
-        pageBreakBefore: yeni,
         spacing: { before: 240, after: 120, line: SATIR_1 },
         indent: lv === 1 ? undefined : { firstLine: CM },
         keepNext: lv > 1,
@@ -128,11 +126,12 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
       sekilNo += 1;
       const ikili = Uint8Array.from(atob(a.src.split(',')[1] || ''), (c) => c.charCodeAt(0));
       const boyut = resimBoyutu(ikili);
-      const genPx = Math.round(548 * (a.genislik || 100) / 100); // metin genişliği 14,5 cm ≈ 548 px
-      const yukPx = Math.round(genPx * boyut.h / boyut.w);
-      govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, keepNext: true, spacing: { before: 240, after: 60, line: SATIR_1 }, children: [run(`Şekil-${sekilNo}: `, { b: true, size: 22 }), run(a.baslik || '', { b: true, size: 22 })] }));
-      govde.push(new Paragraph({ alignment: AlignmentType.CENTER, keepNext: !!a.kaynak, spacing: { after: a.kaynak ? 60 : 240 }, children: [new ImageRun({ type: 'jpg', data: ikili, transformation: { width: genPx, height: yukPx } })] }));
-      if (a.kaynak) govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 240, line: SATIR_1 }, children: [run('Kaynak: ' + a.kaynak, { size: 20 })] }));
+      let genPx = Math.round(548 * (a.genislik || 100) / 100); // metin genişliği 14,5 cm ≈ 548 px
+      let yukPx = Math.round(genPx * boyut.h / boyut.w);
+      if (yukPx > 760) { genPx = Math.round(genPx * 760 / yukPx); yukPx = 760; } // sayfa yüksekliğini aşmasın
+      govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, keepNext: true, spacing: { before: 240, after: 120, line: SATIR_1 }, children: [run(`Şekil-${sekilNo}: `, { b: true, size: 22 }), run(a.baslik || '', { b: true, size: 22 })] }));
+      govde.push(new Paragraph({ alignment: AlignmentType.CENTER, keepNext: !!a.kaynak, spacing: { after: a.kaynak ? 120 : 240 }, children: [new ImageRun({ type: 'jpg', data: ikili, transformation: { width: genPx, height: yukPx } })] }));
+      if (a.kaynak) govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { before: 120, after: 240, line: SATIR_1 }, children: [run('Kaynak: ' + a.kaynak, { size: 20 })] }));
     } else if (n.type === 'blockquote') {
       (n.content || []).forEach((c) => blok(c, { alinti: true, size: 22 }));
     } else if (n.type === 'bulletList' || n.type === 'orderedList') {
@@ -147,7 +146,7 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
   (doc.content || []).forEach((n) => blok(n));
 
   // --- Kaynakça ---
-  const kc = kaynakca(kaynaklar, kullanilanKaynaklar(dnVeri));
+  const kc = kaynakca(kaynaklar, kullanilanKaynaklar(dnVeri), dnVeri);
   const kcP = (parcalar) => new Paragraph({
     alignment: AlignmentType.JUSTIFIED,
     spacing: { line: SATIR_1, after: 120 },
@@ -155,7 +154,7 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
     children: parcaRuns(parcalar, 24),
   });
   const kaynakcaBolumu = [
-    new Paragraph({ heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER, pageBreakBefore: true, spacing: { after: 240 }, children: [run('KAYNAKÇA', { b: true })] }),
+    new Paragraph({ heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER, spacing: { after: 240 }, children: [run('KAYNAKÇA', { b: true })] }),
     ...kc.basili.map(kcP),
   ];
   if (kc.internet.length) {
@@ -166,55 +165,55 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
   // --- Ön sayfalar ---
   const p = proje || {};
   const bos = () => new Paragraph({ children: [] });
-  const kapak = [
-    ortaBaslik('T.C.', { after: 0 }),
-    ortaBaslik('SELÇUK ÜNİVERSİTESİ', { after: 0 }),
-    ortaBaslik('SOSYAL BİLİMLER ENSTİTÜSÜ', { after: 0 }),
-    ortaBaslik(`${buyuk(p.anabilim || 'Kamu Hukuku')} ANABİLİM DALI`, { after: 0 }),
-    p.bilimDali ? ortaBaslik(`${buyuk(p.bilimDali)} BİLİM DALI`, { after: 0 }) : bos(),
-    ...Array.from({ length: 6 }, bos),
-    ortaBaslik(buyuk(p.baslik || 'TEZ BAŞLIĞI'), { after: 480 }),
-    ortaBaslik('DOKTORA TEZİ', { after: 0 }),
-    ...Array.from({ length: 4 }, bos),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [run('Danışman', { b: true })] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 360 }, children: [run(p.danisman || '[Danışman]')] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [run('Hazırlayan', { b: true })] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 480 }, children: [run(p.yazar || '[Ad SOYAD]')] }),
-    ...Array.from({ length: 3 }, bos),
-    new Paragraph({ alignment: AlignmentType.CENTER, children: [run(`${p.sehir || 'Konya'} – ${p.yil || new Date().getFullYear()}`, { b: true })] }),
+  // Dış kapak (Ek-4): kurum satırları 14 punto koyu 1,5 satır; tez adı 16 koyu; Ad SOYAD; DOKTORA TEZİ 14; Danışman; en altta Şehir-Yıl 12 koyu
+  const satir = (t, size, o = {}) => new Paragraph({ alignment: AlignmentType.CENTER, spacing: { line: o.line || SATIR_15, before: o.before || 0, after: o.after || 0 }, children: [run(t, { b: o.b !== false, size })] });
+  const kapakYap = (ic) => [
+    satir('T.C.', 28), satir('SELÇUK ÜNİVERSİTESİ', 28), satir('SOSYAL BİLİMLER ENSTİTÜSÜ', 28),
+    satir(`${buyuk(p.anabilim || 'Kamu Hukuku')} ANABİLİM DALI`, 28),
+    ...(p.bilimDali ? [satir(`${buyuk(p.bilimDali)} BİLİM DALI`, 28)] : []),
+    satir(buyuk(p.baslik || 'TEZ BAŞLIĞI'), 32, { before: 2200, line: SATIR_1 }),
+    satir(p.yazar || '[Ad SOYAD]', 28, { before: 1200 }),
+    satir('DOKTORA TEZİ', 28, { before: 600 }),
+    satir('Danışman', 24, { before: 1200 }),
+    satir(p.danisman || '[Unvan Ad SOYAD]', 24, { b: false }),
+    ...(ic && p.destek ? [satir(p.destek, 22, { before: 600, b: false, line: SATIR_1 })] : []),
+    satir(`${p.sehir || 'Konya'}-${p.yil || new Date().getFullYear()}`, 24, { before: ic && p.destek ? 1200 : 1800 }),
   ];
+  const p_ = p;
+  const kapak = kapakYap(false);
+  const icKapak = kapakYap(true);
 
+  // Ön sayfa başlıkları içindekilere girsin diye başlık stiliyle yazılır
+  const onBaslik = (t) => new Paragraph({ heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER, spacing: { before: 0, after: 240, line: SATIR_1 }, children: [run(t, { b: true })] });
   const metinParagraflari = (t) => (t || '').split(/\n+/).filter((x) => x.trim()).map((x) => govdeP([run(x.trim())], { line: SATIR_1, after: 120 }));
-  const onSayfalar = [];
-  if (p.onsoz && p.onsoz.trim()) {
-    onSayfalar.push(ortaBaslik('ÖNSÖZ'), ...metinParagraflari(p.onsoz));
-  }
-  onSayfalar.push(
-    ortaBaslik('ÖZET', { yeniSayfa: onSayfalar.length > 0 }),
-    ortaBaslik(buyuk(p.baslik || '')),
-    ...metinParagraflari(p.ozet),
-    new Paragraph({ spacing: { before: 240 }, children: [run('Anahtar Kelimeler: ', { b: true }), run(p.anahtar || '')] }),
-    ortaBaslik('ABSTRACT', { yeniSayfa: true }),
-    ortaBaslik(buyuk(p.baslikEn || '')),
-    ...metinParagraflari(p.abstract),
-    new Paragraph({ spacing: { before: 240 }, children: [run('Keywords: ', { b: true }), run(p.keywords || '')] }),
-    ortaBaslik('İÇİNDEKİLER', { yeniSayfa: true }),
-    new TableOfContents('İçindekiler', { hyperlink: true, headingStyleRange: '1-3' }),
-  );
+  const onBolumler = [];
+  if (p.onsoz && p.onsoz.trim()) onBolumler.push([onBaslik('ÖNSÖZ'), ...metinParagraflari(p.onsoz)]);
+  onBolumler.push([onBaslik('ÖZET'), ortaBaslik(buyuk(p.baslik || '')), ...metinParagraflari(p.ozet),
+    new Paragraph({ spacing: { before: 240 }, children: [run('Anahtar Kelimeler: ', { b: true }), run(p.anahtar || '')] })]);
+  onBolumler.push([onBaslik('ABSTRACT'), ortaBaslik(buyuk(p.baslikEn || '')), ...metinParagraflari(p.abstract),
+    new Paragraph({ spacing: { before: 240 }, children: [run('Keywords: ', { b: true }), run(p.keywords || '')] })]);
+  onBolumler.push([ortaBaslik('İÇİNDEKİLER'), new TableOfContents('İçindekiler', { hyperlink: true, headingStyleRange: '1-3' })]);
   const kis = (p.kisaltmalar || []).filter((k) => k.k && k.a).sort((a, b) => a.k.localeCompare(b.k, 'tr'));
   if (kis.length) {
-    onSayfalar.push(ortaBaslik('KISALTMALAR', { yeniSayfa: true }));
-    kis.forEach((k) => onSayfalar.push(new Paragraph({
+    onBolumler.push([onBaslik('KISALTMALAR'), ...kis.map((k) => new Paragraph({
       spacing: { line: SATIR_15 },
       tabStops: [{ type: TabStopType.LEFT, position: 3 * CM }],
       children: [run(k.k), run('\t: ' + k.a)],
-    })));
+    }))]);
   }
 
+  // Her bölüm ayrı Word bölümü: ilk sayfa üst bilgisi boş (numara yazılmaz ama sayılır), numara devam eder
+  const bosUst = () => new Header({ children: [new Paragraph({ children: [] })] });
+  const bolumYap = (children, numara) => ({
+    properties: { titlePage: true, page: { margin: kenar, pageNumbers: numara } },
+    headers: { default: ustBilgi(), first: bosUst() },
+    children,
+  });
+  const govdeBolumleri = bolumler.filter((b) => b.length);
   const heading = (size) => ({ run: { font: 'Times New Roman', size, bold: true, color: '000000' }, paragraph: { spacing: { before: 240, after: 120 } } });
   const d = new Document({
-    creator: p.yazar || '',
-    title: p.baslik || 'Tez',
+    creator: p_.yazar || '',
+    title: p_.baslik || 'Tez',
     features: { updateFields: true },
     styles: {
       default: {
@@ -225,8 +224,11 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
     footnotes,
     sections: [
       { properties: { page: { margin: kenar } }, children: kapak },
-      { properties: { page: { margin: kenar, pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN } } }, headers: { default: ustBilgi() }, children: onSayfalar },
-      { properties: { page: { margin: kenar, pageNumbers: { start: 1, formatType: NumberFormat.DECIMAL } } }, headers: { default: ustBilgi() }, children: [...govde, ...kaynakcaBolumu] },
+      { properties: { page: { margin: kenar } }, children: [new Paragraph({ children: [] })] }, // boş sayfa (numarasız)
+      { properties: { page: { margin: kenar } }, children: icKapak },
+      ...onBolumler.map((c, i) => bolumYap(c, i === 0 ? { start: 1, formatType: NumberFormat.LOWER_ROMAN } : { formatType: NumberFormat.LOWER_ROMAN })),
+      ...govdeBolumleri.map((c, i) => bolumYap(c, i === 0 ? { start: 1, formatType: NumberFormat.DECIMAL } : { formatType: NumberFormat.DECIMAL })),
+      bolumYap(kaynakcaBolumu, { formatType: NumberFormat.DECIMAL }),
     ],
   });
   return Packer.toBlob(d);
