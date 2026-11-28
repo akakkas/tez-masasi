@@ -1,7 +1,7 @@
 {
   "name": "tez-masasi",
   "version": "1.0.0",
-  "description": "Hukuk doktora tezi yazım uygulaması",
+  "description": "",
   "main": "index.js",
   "scripts": {
     "build": "node build.mjs docs",
@@ -11,11 +11,14 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@tesseract.js-data/tur": "^1.0.0",
     "@tiptap/core": "^3.35.1",
     "@tiptap/pm": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "docx": "^9.16.2",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "tesseract.js": "^5.1.1",
+    "tesseract.js-core": "^5.1.1"
   },
   "type": "module"
 }

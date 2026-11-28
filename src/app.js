@@ -3,6 +3,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar } from './atif.js';
 import { oku, yaz, surumEkle, surumler, kaliciIste } from './depo.js';
 import { wordOlustur, dipnotlariTopla } from './word.js';
+import { ocrOku } from './ocr.js';
 
 // ---------- yardımcılar ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -428,6 +429,80 @@ function sekilPenceresi(pos, attrs) {
   });
 }
 
+// ---------- fotoğraftan metin ----------
+function ocrPenceresi() {
+  const insertPos = editor.state.selection.to;
+  const d = { metin: '', sourceId: '', sayfa: '' };
+  modalAc(`<h2>Fotoğraftan metin</h2>
+    <p class="soluk kucuk">Basılı sayfanın fotoğrafını çekin ya da seçin. Sadece alıntılayacağınız kısmı kırparak çekerseniz daha iyi okur. Okuma telefonda yapılır, fotoğraf hiçbir yere gönderilmez.</p>
+    <label class="birincil dugme-etiket" style="color:#fff;background:var(--bordo);border:0">${IKON.kamera} Fotoğraf çek / seç<input type="file" accept="image/*" data-dosya hidden></label>
+    <div class="sekil-onizleme" data-onizleme><span class="soluk kucuk">Henüz fotoğraf yok</span></div>
+    <div class="soluk kucuk" data-durum></div>
+    <label class="alan">Okunan metin — kontrol edip düzeltin<textarea rows="7" data-metin placeholder="Okunan metin burada çıkacak"></textarea></label>
+    <div class="ikili">
+      <label class="alan">Kaynak (isteğe bağlı — seçilirse dipnot eklenir)<select data-k="sourceId">${kaynakSecenekleri('')}</select></label>
+      <label class="alan">Sayfa<input data-k="sayfa" placeholder="ör. 45"></label>
+    </div>
+    <div class="dikey">
+      <button class="birincil" data-ekle="alinti">Tırnaklı alıntı olarak ekle</button>
+      <button class="ikincil" data-ekle="ham">Ham alıntı olarak ekle (sonra kendi cümlemle yazacağım)</button>
+      <button class="ikincil" data-ekle="not">Kaynağın notuna ekle (metne girmez)</button>
+    </div>
+    <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+    const durumY = (t) => { $('[data-durum]', m).textContent = t; };
+    $('[data-metin]', m).addEventListener('input', (e) => { d.metin = e.target.value; });
+    m.addEventListener('input', (e) => { if (e.target.dataset.k) d[e.target.dataset.k] = e.target.value; });
+    m.addEventListener('change', (e) => { if (e.target.dataset.k) d[e.target.dataset.k] = e.target.value; });
+    $('[data-dosya]', m).onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      let gorsel;
+      try { gorsel = await resmiKucult(f, 2200); } catch (err) { durumY('Bu dosya resim olarak okunamadı.'); return; }
+      $('[data-onizleme]', m).innerHTML = `<img src="${gorsel}" alt="">`;
+      durumY('Okuma hazırlanıyor… (ilk seferde Türkçe okuma dosyası iner, ~6 MB)');
+      try {
+        const r = await ocrOku(gorsel, (x) => {
+          if (x.status === 'recognizing text') durumY(`Okunuyor… %${Math.round((x.progress || 0) * 100)}`);
+          else if (x.status && /load|initializ/i.test(x.status)) durumY('Hazırlanıyor… ' + (x.progress ? `%${Math.round(x.progress * 100)}` : ''));
+        });
+        d.metin = r.metin;
+        $('[data-metin]', m).value = r.metin;
+        durumY(r.metin ? `Okundu (güven %${r.guven}). Özellikle ı/i, ş/s, ğ/g harflerini kontrol edin.` : 'Metin bulunamadı. Daha net ve düz çekmeyi deneyin.');
+      } catch (err) {
+        console.error(err);
+        durumY(/claude|usercontent/.test(location.hostname) ? 'Fotoğraftan metin bu önizlemede çalışmaz; akakkas.github.io/tez-masasi adresinde çalışır.' : 'Okuma başlatılamadı. İlk kullanımda internet gerekir.');
+      }
+    };
+    m.addEventListener('click', (e) => {
+      const tur = e.target.dataset.ekle;
+      if (!tur) return;
+      const metin = (d.metin || '').trim();
+      if (!metin) { bildir('Önce bir fotoğraf okutun ya da metin yazın.'); return; }
+      if (tur === 'not') {
+        const k = S.kaynaklar.find((x) => x.id === d.sourceId);
+        if (!k) { bildir('Not için bir kaynak seçin.'); return; }
+        k.not = ((k.not || '') + `\n\n[s. ${d.sayfa || '?'}] ${metin}`).trim();
+        kaydetPlanla(); hepsiniCiz(); kapat(); bildir('Kaynağın notuna eklendi.');
+        return;
+      }
+      const dn = d.sourceId ? [{ type: 'dipnot', attrs: { veri: { aciklama: '', kalemler: [{ sourceId: d.sourceId, sayfa: d.sayfa, onEk: '' }] } } }] : [];
+      const paragraflar = metin.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+      let icerik;
+      if (tur === 'ham') {
+        icerik = [{ type: 'text', text: paragraflar.join(' '), marks: [{ type: 'ham' }] }, ...dn];
+      } else if (kelime(metin) > 40) {
+        // uzun alıntı: blok alıntı
+        icerik = [{ type: 'blockquote', content: paragraflar.map((p, i) => ({ type: 'paragraph', content: [{ type: 'text', text: p }, ...(i === paragraflar.length - 1 ? dn : [])] })) }];
+      } else {
+        icerik = [{ type: 'text', text: `“${paragraflar.join(' ')}”` }, ...dn];
+      }
+      editor.chain().focus().insertContentAt(insertPos, icerik).run();
+      kapat();
+      bildir(tur === 'ham' ? 'Ham alıntı eklendi (sarı). Kendi cümlenize çevirince "Ham" işaretini kaldırın.' : 'Alıntı eklendi.');
+    });
+  });
+}
+
 // ---------- kaynak penceresi ----------
 const ALANLAR = {
   kitap: [['baslik', 'Eser adı'], ['kisaAd', 'Kısa ad (aynı yazarın birden çok eseri varsa)'], ['cilt', 'Cilt'], ['baski', 'Baskı', 'ör. 5. Bası'], ['cevirmen', 'Çeviren'], ['editor', 'Editör'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
@@ -776,6 +851,7 @@ function sesDurum() {
 
 // ---------- arayüz ----------
 const IKON = {
+  kamera: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   resim: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>',
   mik: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   geri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
@@ -797,6 +873,7 @@ function arayuz() {
       <button data-komut="italic" title="İtalik (Ctrl+I)"><i>İ</i></button>
       <button data-komut="underline" title="Altı çizili (Ctrl+U)"><u>A</u></button>
       <button data-komut="alinti" title="Blok alıntı (uzun alıntılar için)">${IKON.alinti}</button>
+      <button data-komut="ocr" title="Kitap/makale sayfasının fotoğrafından metin çıkar">${IKON.kamera}<span>Fotoğraftan</span></button>
       <button data-komut="sekil" title="Resim / şekil ekle">${IKON.resim}<span>Şekil</span></button>
       <button data-komut="ham" class="ham-btn" title="Seçili metni ham alıntı olarak işaretle / kaldır">Ham</button>
       <button data-komut="undo" title="Geri al" aria-label="Geri al">${IKON.geri}</button>
@@ -872,6 +949,7 @@ function komut(k) {
   switch (k) {
     case 'dipnot': dipnotPenceresi(null, null); break;
     case 'sekil': sekilPenceresi(null, null); break;
+    case 'ocr': ocrPenceresi(); break;
     case 'ses': sesBaslat(); break;
     case 'bold': c.toggleBold().run(); break;
     case 'italic': c.toggleItalic().run(); break;
