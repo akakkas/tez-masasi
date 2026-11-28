@@ -549,6 +549,29 @@ function ocrPenceresi() {
   });
 }
 
+// ---------- tanıtım / yardım ----------
+const TANITIM = [
+  ['Hoş geldiniz', `<p><b>Tez Masası</b>, Selçuk Üniversitesi SBE hukuk tez kılavuzuna göre çalışır: dipnot biçimi, kaynakça, kapak ve sayfa düzeni kendiliğinden kılavuza uyar.</p><p>Yazdığınız her şey <b>saniyesinde cihaza kaydedilir</b>. Uygulamayı kapatıp açtığınızda "Kaldığın yer" sizi beklediğiniz yere götürür.</p>`],
+  ['Yazmak', `<p>Üstteki seçiciden <b>Bölüm başlığı / Alt başlık</b> seçerek tezin iskeletini kurun; soldaki (telefonda alttaki) <b>Plan</b> kendiliğinden oluşur.</p><p><b>Konuş</b>'a basıp dikte edebilirsiniz. Noktalama için söyleyin: <i>nokta, virgül, iki nokta, soru işareti, yeni paragraf</i>. "<i>dipnot</i>" derseniz dipnot penceresi açılır.</p>`],
+  ['Kaynak ve dipnot', `<p>Önce <b>Kaynaklar</b>'dan eseri bir kez girin. Kararlarda <b>+ Karar yapıştır</b> ile UYAP'taki karar başlığını yapıştırın; daire, esas, karar ve tarih kendiliğinden ayıklanır.</p><p>Metinde imleci koyup <b>Dipnot</b>'a basın, kaynağı ve sayfayı seçin. İlk atıfta tam künye, sonrakilerde "SOYADI, s. X" kendiliğinden yazılır; numaralar kendiliğinden kayar.</p>`],
+  ['Fotoğraf ve şekil', `<p><b>Fotoğraftan</b>: kitap ya da dergi sayfasının fotoğrafını çekin, metin okunur; tırnaklı alıntı, ham alıntı ya da kaynağın notu olarak ekleyin.</p><p><b>Sarı</b> işaretli metin "ham alıntı"dır; kendi cümlenize çevirince <b>Ham</b> düğmesiyle işareti kaldırın. Benzerlik raporu için önemli.</p><p><b>Şekil</b> ile resim ekleyebilirsiniz; numara ve başlık kılavuza göre yazılır.</p>`],
+  ['Drive ve Word', `<p>Üstteki <b>Drive</b> yazısına dokunup Google hesabınızla bağlanın. Tez Drive'ınızdaki "Tez Masası" klasörüne kaydedilir; telefon ve bilgisayar kendiliğinden eşitlenir. Her iki cihazda da aynı hesapla bağlanın.</p><p><b>Word'e aktar</b> ile kılavuz biçiminde .docx alırsınız. Word açılınca "alanları güncelle" sorusuna <b>Evet</b> deyin; içindekiler dolar.</p><p>Bu tanıtımı tekrar görmek için: <b>Diğer → Nasıl kullanılır</b>.</p>`],
+];
+function tanitim() {
+  let i = 0;
+  modalAc(`<div data-icerik></div><div class="noktalar" data-noktalar></div><div class="butonlar"><button class="ikincil" data-geri>Geri</button><span style="flex:1"></span><button class="birincil" data-ileri>İleri</button></div>`, (m, kapat) => {
+    const ciz = () => {
+      $('[data-icerik]', m).innerHTML = `<h2>${TANITIM[i][0]}</h2>${TANITIM[i][1]}`;
+      $('[data-noktalar]', m).innerHTML = TANITIM.map((_, j) => `<span class="${j === i ? 'aktif' : ''}"></span>`).join('');
+      $('[data-geri]', m).style.visibility = i ? 'visible' : 'hidden';
+      $('[data-ileri]', m).textContent = i === TANITIM.length - 1 ? 'Başlayalım' : 'İleri';
+    };
+    $('[data-geri]', m).onclick = () => { i = Math.max(0, i - 1); ciz(); };
+    $('[data-ileri]', m).onclick = () => { if (i < TANITIM.length - 1) { i++; ciz(); } else { try { localStorage.setItem('tanitimGoruldu', '1'); } catch (e) { /* */ } kapat(); } };
+    ciz();
+  });
+}
+
 // ---------- Google Drive eşitleme ----------
 const cihazAdi = () => (/Android|iPhone/i.test(navigator.userAgent) ? 'Telefon' : /Windows|Macintosh|Linux/i.test(navigator.userAgent) ? 'Bilgisayar' : 'Cihaz');
 function driveCip(t, tur) {
@@ -1048,6 +1071,7 @@ function arayuz() {
       <button data-komut="redo" title="Yinele" aria-label="Yinele">${IKON.ileri}</button>
     </div>
     <div class="sag-arac">
+      <button data-komut="yardim" title="Nasıl kullanılır" aria-label="Nasıl kullanılır">?</button>
       <button data-komut="bilgi">Tez bilgileri</button>
       <button data-komut="surum">Sürümler</button>
       <button data-komut="yedek">Yedek</button>
@@ -1098,6 +1122,7 @@ function mobil(ad) {
   $$('[data-mobil]').forEach((b) => b.classList.toggle('aktif', b.dataset.mobil === ad));
   if (ad === 'diger') {
     modalAc(`<h2>Diğer</h2><div class="dikey">
+      <button class="ikincil" data-g="yardim">Nasıl kullanılır</button>
       <button class="ikincil" data-g="bilgi">Tez bilgileri ve ön sayfalar</button>
       <button class="ikincil" data-g="surum">Sürüm geçmişi</button>
       <button class="ikincil" data-g="yedek">Yedek indir / yükle</button>
@@ -1119,6 +1144,7 @@ function komut(k) {
     case 'sekil': sekilPenceresi(null, null); break;
     case 'ocr': ocrPenceresi(); break;
     case 'drive': drivePenceresi(); break;
+    case 'yardim': tanitim(); break;
     case 'ses': sesBaslat(); break;
     case 'bold': c.toggleBold().run(); break;
     case 'italic': c.toggleItalic().run(); break;
@@ -1231,6 +1257,9 @@ async function baslat() {
   } catch (e) {}
   kaliciIste();
   driveEsitle(false);
+  let gordu = false;
+  try { gordu = localStorage.getItem('tanitimGoruldu') === '1'; } catch (e) { /* */ }
+  if (!gordu && !kayit) tanitim();
 }
 
 baslat();
