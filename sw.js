@@ -1,5 +1,5 @@
 // Çevrimdışı çalışma: uygulama dosyalarını önbelleğe alır. Önce ağ, yoksa önbellek.
-const ONBELLEK = 'tez-masasi-v4';
+const ONBELLEK = 'tez-masasi-v5';
 const DOSYALAR = ['./', './index.html', './manifest.webmanifest', './ikon-192.png', './ikon-512.png'];
 
 self.addEventListener('install', (e) => {

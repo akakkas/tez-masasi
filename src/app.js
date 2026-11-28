@@ -68,6 +68,32 @@ const Dipnot = Node.create({
   },
 });
 
+const Sekil = Node.create({
+  name: 'sekil',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return { src: { default: '' }, baslik: { default: '' }, kaynak: { default: '' }, genislik: { default: 100 } };
+  },
+  parseHTML() { return [{ tag: 'figure[data-sekil]', getAttrs: (el) => ({ src: el.querySelector('img')?.getAttribute('src') || '', baslik: el.getAttribute('data-baslik') || '', kaynak: el.getAttribute('data-kaynak') || '', genislik: +el.getAttribute('data-genislik') || 100 }) }]; },
+  renderHTML({ node }) { return ['figure', { 'data-sekil': '', 'data-baslik': node.attrs.baslik, 'data-kaynak': node.attrs.kaynak, 'data-genislik': node.attrs.genislik }, ['img', { src: node.attrs.src }]]; },
+  addNodeView() {
+    return ({ node, getPos }) => {
+      let n = node;
+      const dom = document.createElement('figure');
+      dom.className = 'sekil';
+      dom.contentEditable = 'false';
+      const ciz = () => {
+        dom.innerHTML = `<figcaption class="sekil-baslik"><b>Şekil-<span class="sekil-no"></span>:</b> ${esc(n.attrs.baslik || '(başlık yok)')}</figcaption><img alt="${esc(n.attrs.baslik)}" style="width:${n.attrs.genislik}%" src="${n.attrs.src}"><div class="sekil-kaynak">${n.attrs.kaynak ? 'Kaynak: ' + esc(n.attrs.kaynak) : ''}</div>`;
+      };
+      ciz();
+      dom.addEventListener('click', (e) => { e.preventDefault(); sekilPenceresi(getPos(), n.attrs); });
+      return { dom, update(yeni) { if (yeni.type.name !== 'sekil') return false; n = yeni; ciz(); return true; } };
+    };
+  },
+});
+
 const Ham = Mark.create({
   name: 'ham',
   parseHTML() { return [{ tag: 'mark.ham' }]; },
@@ -347,6 +373,61 @@ function dipnotPenceresi(pos, veri) {
   });
 }
 
+// ---------- şekil penceresi ----------
+function resmiKucult(dosya, enFazla = 1600) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const o = Math.min(1, enFazla / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * o); c.height = Math.round(img.height * o);
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      res(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => rej(new Error('Resim okunamadı'));
+    img.src = URL.createObjectURL(dosya);
+  });
+}
+
+function sekilPenceresi(pos, attrs) {
+  const duzenle = pos != null;
+  const a = { src: '', baslik: '', kaynak: '', genislik: 100, ...(attrs || {}) };
+  const insertPos = editor.state.selection.to;
+  modalAc(`<h2>${duzenle ? 'Şekli düzenle' : 'Şekil / resim ekle'}</h2>
+    <label class="ikincil dugme-etiket">${a.src ? 'Resmi değiştir' : 'Resim seç ya da fotoğraf çek'}<input type="file" accept="image/*" data-dosya hidden></label>
+    <div class="sekil-onizleme" data-onizleme>${a.src ? `<img src="${a.src}" alt="">` : '<span class="soluk kucuk">Henüz resim seçilmedi</span>'}</div>
+    <label class="alan">Şekil başlığı (resmin üstünde yazar)<input data-a="baslik" value="${esc(a.baslik)}" placeholder="ör. Suç tiplerinin dağılımı"></label>
+    <label class="alan">Kaynak (resmin altında yazar, isteğe bağlı)<input data-a="kaynak" value="${esc(a.kaynak)}" placeholder="ör. Adalet İstatistikleri 2025, s. 12"></label>
+    <label class="alan">Genişlik: <b data-gen>${a.genislik}%</b><input type="range" min="30" max="100" step="5" value="${a.genislik}" data-a="genislik"></label>
+    <div class="butonlar">${duzenle ? '<button class="tehlike" data-sil>Sil</button>' : ''}<span style="flex:1"></span><button class="ikincil" data-kapat>Vazgeç</button><button class="birincil" data-kaydet>${duzenle ? 'Kaydet' : 'Ekle'}</button></div>`, (m, kapat) => {
+    m.addEventListener('input', (e) => {
+      const k = e.target.dataset.a;
+      if (!k) return;
+      a[k] = k === 'genislik' ? +e.target.value : e.target.value;
+      if (k === 'genislik') { $('[data-gen]', m).textContent = a.genislik + '%'; const im = $('[data-onizleme] img', m); if (im) im.style.width = a.genislik + '%'; }
+    });
+    $('[data-dosya]', m).onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      $('[data-onizleme]', m).innerHTML = '<span class="soluk kucuk">Hazırlanıyor…</span>';
+      try { a.src = await resmiKucult(f); $('[data-onizleme]', m).innerHTML = `<img src="${a.src}" alt="" style="width:${a.genislik}%">`; }
+      catch (err) { $('[data-onizleme]', m).innerHTML = '<span class="kirmizi">Bu dosya resim olarak okunamadı.</span>'; }
+    };
+    $('[data-kaydet]', m).onclick = () => {
+      if (!a.src) { bildir('Önce bir resim seçin.'); return; }
+      if (!a.baslik.trim()) { bildir('Kılavuz her şekle başlık ister.'); return; }
+      if (duzenle) editor.chain().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { ...a }); return true; }).run();
+      else editor.chain().focus().insertContentAt(insertPos, { type: 'sekil', attrs: { ...a } }).run();
+      kapat();
+    };
+    const sil = $('[data-sil]', m);
+    if (sil) sil.onclick = () => { editor.chain().deleteRange({ from: pos, to: pos + 1 }).run(); kapat(); };
+  });
+}
+
 // ---------- kaynak penceresi ----------
 const ALANLAR = {
   kitap: [['baslik', 'Eser adı'], ['kisaAd', 'Kısa ad (aynı yazarın birden çok eseri varsa)'], ['cilt', 'Cilt'], ['baski', 'Baskı', 'ör. 5. Bası'], ['cevirmen', 'Çeviren'], ['editor', 'Editör'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
@@ -596,8 +677,8 @@ const SES_SOZLUK = ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlı
   'TCK', 'CMK', 'HMK', 'İİK', 'TMK', 'TBK', 'AİHM', 'AİHS', 'AYM', 'UYAP', 'CGK', 'HGK'];
 const kucuk = (x) => x.toLocaleLowerCase('tr-TR');
 const SOZLUK_RE = SES_SOZLUK.slice().sort((a, b) => b.length - a.length).map((w) => [new RegExp(`(^|[\\s(“])${kucuk(w).replace(/ /g, '\\s+')}(?=$|[\\s.,;:?!)”…'’])`, 'gu'), w]);
-let otoNokta = true;
-try { otoNokta = localStorage.getItem('otoNokta') !== '0'; } catch (e) {}
+let otoNokta = false;
+try { otoNokta = localStorage.getItem('otoNokta') === '1'; } catch (e) {}
 // once: imleçten önce aynı paragrafta duran metin
 function sesDuzelt(t, once) {
   let s = ' ' + t.trim() + ' ';
@@ -695,6 +776,7 @@ function sesDurum() {
 
 // ---------- arayüz ----------
 const IKON = {
+  resim: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>',
   mik: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   geri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
   ileri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>',
@@ -715,6 +797,7 @@ function arayuz() {
       <button data-komut="italic" title="İtalik (Ctrl+I)"><i>İ</i></button>
       <button data-komut="underline" title="Altı çizili (Ctrl+U)"><u>A</u></button>
       <button data-komut="alinti" title="Blok alıntı (uzun alıntılar için)">${IKON.alinti}</button>
+      <button data-komut="sekil" title="Resim / şekil ekle">${IKON.resim}<span>Şekil</span></button>
       <button data-komut="ham" class="ham-btn" title="Seçili metni ham alıntı olarak işaretle / kaldır">Ham</button>
       <button data-komut="undo" title="Geri al" aria-label="Geri al">${IKON.geri}</button>
       <button data-komut="redo" title="Yinele" aria-label="Yinele">${IKON.ileri}</button>
@@ -788,6 +871,7 @@ function komut(k) {
   const c = editor.chain().focus();
   switch (k) {
     case 'dipnot': dipnotPenceresi(null, null); break;
+    case 'sekil': sekilPenceresi(null, null); break;
     case 'ses': sesBaslat(); break;
     case 'bold': c.toggleBold().run(); break;
     case 'italic': c.toggleItalic().run(); break;
@@ -879,7 +963,7 @@ async function baslat() {
     element: $('#editor'),
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] }, codeBlock: false, code: false, horizontalRule: false, link: { openOnClick: false } }),
-      Dipnot, Ham,
+      Dipnot, Ham, Sekil,
     ],
     content: kayit?.doc || VARSAYILAN_DOC,
     editorProps: { attributes: { class: 'tez-metin', spellcheck: 'true', lang: 'tr' } },

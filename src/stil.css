@@ -135,3 +135,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9DB2DF;border-color:v
   .modal{border-radius:0;min-height:100%}
   .alan.dar{max-width:none}
 }
+.tez-metin{counter-reset:dn sk}
+figure.sekil{margin:14px 0;text-align:center;cursor:pointer;border-radius:6px;padding:6px}
+figure.sekil:hover,figure.sekil.ProseMirror-selectednode{outline:2px solid #9DB2DF}
+figure.sekil img{max-width:100%;display:inline-block}
+.sekil-baslik{font-size:15px;text-align:left;margin-bottom:6px}
+.sekil-no::after{counter-increment:sk;content:counter(sk)}
+.sekil-kaynak{font-size:13.5px;text-align:left;margin-top:4px}
+.sekil-onizleme{border:1px dashed var(--cizgi);border-radius:10px;min-height:80px;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center}
+.sekil-onizleme img{max-width:100%;max-height:280px;object-fit:contain}
+input[type=range]{min-height:auto;padding:0;border:0}

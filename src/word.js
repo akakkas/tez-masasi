@@ -1,6 +1,6 @@
 import {
   Document, Packer, Paragraph, TextRun, FootnoteReferenceRun, AlignmentType, HeadingLevel,
-  Header, PageNumber, NumberFormat, TableOfContents, PageBreak, TabStopType, LineRuleType,
+  Header, PageNumber, ImageRun, NumberFormat, TableOfContents, PageBreak, TabStopType, LineRuleType,
 } from 'docx';
 import { tumDipnotlar, kaynakca, buyuk } from './atif.js';
 
@@ -53,6 +53,18 @@ export function kullanilanKaynaklar(dipnotlar) {
   return s;
 }
 
+// JPEG başlığından en/boy oku
+function resimBoyutu(b) {
+  let i = 2;
+  while (i < b.length) {
+    if (b[i] !== 0xFF) { i++; continue; }
+    const m = b[i + 1];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+    i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+  }
+  return { w: 4, h: 3 };
+}
+
 const metinKelime = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
 
 export async function wordOlustur({ proje, doc, kaynaklar }) {
@@ -72,6 +84,7 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
 
   // --- Gövde ---
   let dnSayac = 0;
+  let sekilNo = 0;
   const govde = [];
   let ilkBolum = true;
   const satirIci = (nodes, size, koyu) => {
@@ -109,6 +122,17 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
       if (ic.alinti) {
         govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { line: SATIR_1, after: 120 }, indent: { left: CM, right: CM }, children: runs }));
       } else govde.push(govdeP(runs, { after: 0 }));
+    } else if (n.type === 'sekil') {
+      const a = n.attrs || {};
+      if (!a.src) return;
+      sekilNo += 1;
+      const ikili = Uint8Array.from(atob(a.src.split(',')[1] || ''), (c) => c.charCodeAt(0));
+      const boyut = resimBoyutu(ikili);
+      const genPx = Math.round(548 * (a.genislik || 100) / 100); // metin genişliği 14,5 cm ≈ 548 px
+      const yukPx = Math.round(genPx * boyut.h / boyut.w);
+      govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, keepNext: true, spacing: { before: 240, after: 60, line: SATIR_1 }, children: [run(`Şekil-${sekilNo}: `, { b: true, size: 22 }), run(a.baslik || '', { b: true, size: 22 })] }));
+      govde.push(new Paragraph({ alignment: AlignmentType.CENTER, keepNext: !!a.kaynak, spacing: { after: a.kaynak ? 60 : 240 }, children: [new ImageRun({ type: 'jpg', data: ikili, transformation: { width: genPx, height: yukPx } })] }));
+      if (a.kaynak) govde.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 240, line: SATIR_1 }, children: [run('Kaynak: ' + a.kaynak, { size: 20 })] }));
     } else if (n.type === 'blockquote') {
       (n.content || []).forEach((c) => blok(c, { alinti: true, size: 22 }));
     } else if (n.type === 'bulletList' || n.type === 'orderedList') {
