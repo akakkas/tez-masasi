@@ -1,6 +1,6 @@
 // Google Drive eşitleme — sunucusuz (Google Identity Services, drive.file izni).
 // Uygulama Drive'da yalnızca kendi oluşturduğu "Tez Masası/tez-masasi.json" dosyasını görür.
-export const CLIENT_ID = (typeof window !== 'undefined' && window.__TEZ_CLIENT_ID) || '';
+export const CLIENT_ID = (typeof window !== 'undefined' && window.__TEZ_CLIENT_ID) || '783479334989-i2fnrfjpjrdt536ifr6c0l8q1ooe34jg.apps.googleusercontent.com';
 const KAPSAM = 'https://www.googleapis.com/auth/drive.file';
 const KLASOR = 'Tez Masası';
 const DOSYA = 'tez-masasi.json';
