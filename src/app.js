@@ -1,0 +1,851 @@
+import { Editor, Node, Mark, mergeAttributes } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar } from './atif.js';
+import { oku, yaz, surumEkle, surumler, kaliciIste } from './depo.js';
+import { wordOlustur, dipnotlariTopla } from './word.js';
+
+// ---------- yardımcılar ----------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const bugun = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
+const kelime = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
+const parcaHTML = (parcalar) => parcalar.map((p) => (p.b ? `<b>${esc(p.t)}</b>` : esc(p.t))).join('');
+const saat = (ms) => new Date(ms).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+// ---------- veri ----------
+const VARSAYILAN_DOC = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'GİRİŞ' }] },
+    { type: 'paragraph' },
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'BİRİNCİ BÖLÜM' }] },
+    { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '1.1. Alt Başlık' }] },
+    { type: 'paragraph' },
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'SONUÇ' }] },
+    { type: 'paragraph' },
+  ],
+};
+
+const S = {
+  proje: { baslik: '', baslikEn: '', yazar: '', danisman: '', anabilim: 'Kamu Hukuku', bilimDali: '', sehir: 'Konya', yil: String(new Date().getFullYear()), onsoz: '', ozet: '', anahtar: '', abstract: '', keywords: '', kisaltmalar: [] },
+  kaynaklar: [],
+  imlec: 1,
+  guncelleme: 0,
+};
+let editor;
+
+// ---------- editör uzantıları ----------
+const Dipnot = Node.create({
+  name: 'dipnot',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      veri: {
+        default: { aciklama: '', kalemler: [] },
+        parseHTML: (el) => { try { return JSON.parse(el.getAttribute('data-veri') || '{}'); } catch (e) { return {}; } },
+        renderHTML: (a) => ({ 'data-veri': JSON.stringify(a.veri) }),
+      },
+    };
+  },
+  parseHTML() { return [{ tag: 'sup[data-dipnot]' }]; },
+  renderHTML({ HTMLAttributes }) { return ['sup', mergeAttributes(HTMLAttributes, { 'data-dipnot': '', class: 'dn' })]; },
+  addNodeView() {
+    return ({ node, getPos }) => {
+      let n = node;
+      const dom = document.createElement('sup');
+      dom.className = 'dn';
+      dom.contentEditable = 'false';
+      dom.title = 'Dipnotu düzenle';
+      dom.addEventListener('mousedown', (e) => { e.preventDefault(); });
+      dom.addEventListener('click', (e) => { e.preventDefault(); dipnotPenceresi(getPos(), n.attrs.veri); });
+      return { dom, update(yeni) { if (yeni.type.name !== 'dipnot') return false; n = yeni; return true; } };
+    };
+  },
+});
+
+const Ham = Mark.create({
+  name: 'ham',
+  parseHTML() { return [{ tag: 'mark.ham' }]; },
+  renderHTML() { return ['mark', { class: 'ham', title: 'Ham alıntı: kendi cümlenize çevirin ya da tırnağa alın' }, 0]; },
+});
+
+// ---------- kayıt ----------
+let kayitZamanlayici = null;
+function kaydetPlanla() {
+  durum('Kaydediliyor…');
+  clearTimeout(kayitZamanlayici);
+  kayitZamanlayici = setTimeout(kaydetSimdi, 700);
+}
+async function kaydetSimdi() {
+  clearTimeout(kayitZamanlayici);
+  S.guncelleme = Date.now();
+  S.imlec = editor ? editor.state.selection.from : 1;
+  const veri = { ...S, doc: editor.getJSON() };
+  try {
+    await yaz('proje', veri);
+    durum('Kaydedildi ' + new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }), true);
+  } catch (e) {
+    durum('KAYIT HATASI — yedek indirin!', false, true);
+  }
+}
+function durum(t, ok, hata) {
+  const el = $('#durum');
+  if (!el) return;
+  el.textContent = t;
+  el.className = 'durum' + (ok ? ' ok' : '') + (hata ? ' hata' : '');
+}
+window.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && editor) kaydetSimdi(); });
+window.addEventListener('beforeunload', () => { if (editor) kaydetSimdi(); });
+
+// ---------- modal ----------
+const yigin = [];
+function modalAc(html, kur) {
+  const kap = document.createElement('div');
+  kap.className = 'modal-arka';
+  kap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(kap);
+  yigin.push(kap);
+  const kapat = () => { kap.remove(); yigin.splice(yigin.indexOf(kap), 1); };
+  kap.addEventListener('mousedown', (e) => { if (e.target === kap) kapat(); });
+  $$('[data-kapat]', kap).forEach((b) => b.addEventListener('click', kapat));
+  if (kur) kur($('.modal', kap), kapat);
+  const ilk = $('input, textarea, select', kap);
+  if (ilk && window.innerWidth > 700) setTimeout(() => ilk.focus(), 30);
+  return kapat;
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && yigin.length) yigin[yigin.length - 1].remove() || yigin.pop(); });
+
+function onay(mesaj, evet = 'Evet', hayir = 'Vazgeç') {
+  return new Promise((res) => {
+    modalAc(`<h2>Emin misiniz?</h2><p>${mesaj}</p><div class="butonlar"><button class="ikincil" data-h>${hayir}</button><button class="birincil" data-e>${evet}</button></div>`, (m, kapat) => {
+      $('[data-e]', m).onclick = () => { kapat(); res(true); };
+      $('[data-h]', m).onclick = () => { kapat(); res(false); };
+    });
+  });
+}
+function bildir(t) {
+  const el = document.createElement('div');
+  el.className = 'bildirim';
+  el.textContent = t;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+// ---------- belge sorguları ----------
+function dipnotKonumlari() {
+  const list = [];
+  editor.state.doc.descendants((node, pos) => { if (node.type.name === 'dipnot') list.push({ pos, veri: node.attrs.veri }); });
+  return list;
+}
+function basliklar() {
+  const list = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') list.push({ pos, level: node.attrs.level, text: node.textContent || '(başlıksız)' });
+    return node.type.name !== 'heading';
+  });
+  return list;
+}
+function hamSayisi() {
+  let n = 0;
+  editor.state.doc.descendants((node) => { if (node.isText && node.marks.some((m) => m.type.name === 'ham')) n++; });
+  return n;
+}
+function bulunduguBaslik(pos) {
+  let b = null;
+  basliklar().forEach((h) => { if (h.pos <= pos) b = h; });
+  return b;
+}
+
+// ---------- paneller ----------
+function planCiz() {
+  const ta = $('#tez-adi'); if (ta) ta.textContent = S.proje.baslik || 'Selçuk SBE · Kamu Hukuku kılavuzu';
+  const hs = basliklar();
+  const aktif = bulunduguBaslik(editor.state.selection.from);
+  $('#plan-liste').innerHTML = hs.length
+    ? hs.map((h) => `<button class="plan-oge l${h.level}${aktif && aktif.pos === h.pos ? ' aktif' : ''}" data-pos="${h.pos}">${esc(h.text)}</button>`).join('')
+    : '<p class="soluk">Henüz başlık yok. Araç çubuğundan "Bölüm" ekleyin.</p>';
+  const metin = editor.state.doc.textContent;
+  const dn = dipnotKonumlari().length;
+  const ham = hamSayisi();
+  $('#istatistik').innerHTML = `
+    <div><span>Kelime</span><b>${kelime(metin).toLocaleString('tr-TR')}</b></div>
+    <div><span>Dipnot</span><b>${dn}</b></div>
+    <div><span>Kaynak</span><b>${S.kaynaklar.length}</b></div>
+    <div><span>Özet</span><b class="${kelime(S.proje.ozet) > 250 ? 'kirmizi' : ''}">${kelime(S.proje.ozet)} / 250</b></div>
+    ${ham ? `<div class="uyari"><span>Ham alıntı</span><b>${ham}</b></div>` : ''}`;
+}
+
+function dipnotlarCiz() {
+  const konum = dipnotKonumlari();
+  const metinler = tumDipnotlar(konum.map((k) => k.veri), S.kaynaklar);
+  $('#dipnot-liste').innerHTML = konum.length
+    ? konum.map((k, i) => `<button class="dn-oge" data-i="${i}"><span class="no">${i + 1}</span><span>${parcaHTML(metinler[i]) || '<i class="soluk">(boş dipnot)</i>'}</span></button>`).join('')
+    : '<p class="soluk">Dipnot yok. Metinde imleci koyup "Dipnot" düğmesine basın.</p>';
+}
+
+function kaynaklarCiz() {
+  const q = ($('#kaynak-ara')?.value || '').toLocaleLowerCase('tr-TR');
+  const sayim = {};
+  dipnotKonumlari().forEach((k) => (k.veri.kalemler || []).forEach((x) => { sayim[x.sourceId] = (sayim[x.sourceId] || 0) + 1; if (x.aktaran?.sourceId) sayim[x.aktaran.sourceId] = (sayim[x.aktaran.sourceId] || 0) + 1; }));
+  const list = S.kaynaklar
+    .map((s) => ({ s, metin: duzMetin(kaynakcaParcalari(s)) }))
+    .filter((x) => !q || (x.metin + ' ' + (x.s.not || '')).toLocaleLowerCase('tr-TR').includes(q))
+    .sort((a, b) => a.metin.localeCompare(b.metin, 'tr'));
+  $('#kaynak-liste').innerHTML = list.length
+    ? list.map(({ s }) => `<button class="kaynak-oge" data-id="${s.id}"><span class="rozet r-${s.tur}">${esc(TURLER[s.tur])}</span><span class="km">${parcaHTML(kaynakcaParcalari(s))}</span><span class="soluk kucuk">${sayim[s.id] ? sayim[s.id] + ' atıf' : 'henüz atıf yok'}${s.not ? ' · not var' : ''}</span></button>`).join('')
+    : `<p class="soluk">${S.kaynaklar.length ? 'Aramaya uyan kaynak yok.' : 'Kütüphane boş. "+ Kaynak" ile ekleyin.'}</p>`;
+}
+
+let cizZam = null;
+function hepsiniCiz() {
+  clearTimeout(cizZam);
+  cizZam = setTimeout(() => { planCiz(); dipnotlarCiz(); kaynaklarCiz(); araclarGuncelle(); }, 120);
+}
+
+function araclarGuncelle() {
+  $$('[data-komut]').forEach((b) => {
+    const k = b.dataset.komut;
+    let aktif = false;
+    if (k === 'bold' || k === 'italic' || k === 'underline' || k === 'ham') aktif = editor.isActive(k);
+    if (k === 'alinti') aktif = editor.isActive('blockquote');
+    b.classList.toggle('aktif', aktif);
+  });
+  const sec = $('#blok-turu');
+  if (sec) sec.value = editor.isActive('heading', { level: 1 }) ? '1' : editor.isActive('heading', { level: 2 }) ? '2' : editor.isActive('heading', { level: 3 }) ? '3' : '0';
+}
+
+// ---------- kaynak seçici ----------
+function kaynakSecenekleri(secili) {
+  const gruplar = Object.keys(TURLER).map((t) => {
+    const ks = S.kaynaklar.filter((s) => s.tur === t).sort((a, b) => duzMetin(kaynakcaParcalari(a)).localeCompare(duzMetin(kaynakcaParcalari(b)), 'tr'));
+    if (!ks.length) return '';
+    return `<optgroup label="${esc(TURLER[t])}">${ks.map((s) => {
+      const et = s.tur === 'karar' ? duzMetin(kaynakcaParcalari(s)) : `${kisaYazar(s) || '—'} · ${s.baslik || ''}`;
+      return `<option value="${s.id}"${s.id === secili ? ' selected' : ''}>${esc(et.length > 90 ? et.slice(0, 88) + '…' : et)}</option>`;
+    }).join('')}</optgroup>`;
+  }).join('');
+  return `<option value="">— kaynak seçin —</option>${gruplar}`;
+}
+
+// ---------- dipnot penceresi ----------
+function dipnotPenceresi(pos, veri) {
+  const duzenle = pos != null;
+  const v = JSON.parse(JSON.stringify(veri || { aciklama: '', kalemler: [{ sourceId: '', sayfa: '', onEk: '' }] }));
+  if (!v.kalemler) v.kalemler = [];
+  const insertPos = duzenle ? pos : editor.state.selection.from;
+
+  modalAc(`
+    <h2>${duzenle ? 'Dipnotu düzenle' : 'Dipnot ekle'}</h2>
+    <div id="kalemler"></div>
+    <div class="satir-buton">
+      <button class="ikincil" data-kalem-ekle>+ Bir kaynak daha (;)</button>
+      <button class="ikincil" data-yeni-kaynak>+ Yeni kaynak oluştur</button>
+    </div>
+    <label class="alan">Açıklama (isteğe bağlı, kaynaktan önce yazılır)
+      <textarea rows="2" data-aciklama placeholder="ör. Aksi görüş için">${esc(v.aciklama)}</textarea>
+    </label>
+    <div class="onizleme"><span class="soluk kucuk">Dipnotta görünecek hali</span><div data-onizleme></div></div>
+    <div class="butonlar">
+      ${duzenle ? '<button class="tehlike" data-sil>Sil</button>' : ''}
+      <span style="flex:1"></span>
+      <button class="ikincil" data-kapat>Vazgeç</button>
+      <button class="birincil" data-kaydet>${duzenle ? 'Kaydet' : 'Ekle'}</button>
+    </div>`, (m, kapat) => {
+    const kalemCiz = () => {
+      $('#kalemler', m).innerHTML = v.kalemler.map((k, i) => `
+        <div class="kalem" data-i="${i}">
+          <div class="kalem-ust">
+            <select data-f="onEk" aria-label="Ön ek">${ON_EKLER.map((o) => `<option${o === (k.onEk || '') ? ' selected' : ''} value="${o}">${o || '(ön ek yok)'}</option>`).join('')}</select>
+            ${v.kalemler.length > 1 ? `<button class="kucuk-btn" data-kaldir aria-label="Bu kaynağı çıkar">✕</button>` : ''}
+          </div>
+          <input type="search" class="filtre" placeholder="Kaynaklarda ara…" data-filtre>
+          <select data-f="sourceId" aria-label="Kaynak">${kaynakSecenekleri(k.sourceId)}</select>
+          <label class="alan dar">Sayfa <input data-f="sayfa" inputmode="text" value="${esc(k.sayfa)}" placeholder="ör. 45 veya 45-47"></label>
+          <label class="kutu"><input type="checkbox" data-aktaran ${k.aktaran ? 'checked' : ''}> Aktaran (bu kaynağı başka bir eserden aktarıyorum)</label>
+          ${k.aktaran ? `<div class="aktaran">
+            <select data-af="sourceId" aria-label="Aktaran kaynak">${kaynakSecenekleri(k.aktaran.sourceId)}</select>
+            <label class="alan dar">Sayfa <input data-af="sayfa" value="${esc(k.aktaran.sayfa)}"></label></div>` : ''}
+        </div>`).join('') || '<p class="soluk">Kaynaksız, sadece açıklama içeren dipnot.</p>';
+      onizle();
+    };
+    const onizle = () => {
+      const konum = dipnotKonumlari();
+      const liste = konum.map((k) => k.veri);
+      let idx;
+      if (duzenle) { idx = konum.findIndex((k) => k.pos === pos); liste[idx] = v; } else { idx = konum.filter((k) => k.pos < insertPos).length; liste.splice(idx, 0, v); }
+      const out = tumDipnotlar(liste, S.kaynaklar)[idx];
+      $('[data-onizleme]', m).innerHTML = `<span class="no">${idx + 1}</span> ${parcaHTML(out) || '<i class="soluk">(boş)</i>'}`;
+    };
+    m.addEventListener('input', (e) => {
+      const el = e.target;
+      const kal = el.closest('.kalem');
+      if (el.matches('[data-aciklama]')) v.aciklama = el.value;
+      if (kal) {
+        const k = v.kalemler[+kal.dataset.i];
+        if (el.dataset.f) k[el.dataset.f] = el.value;
+        if (el.dataset.af) k.aktaran[el.dataset.af] = el.value;
+        if (el.matches('[data-filtre]')) {
+          const q = el.value.toLocaleLowerCase('tr-TR');
+          const sel = $('[data-f="sourceId"]', kal);
+          $$('option', sel).forEach((o) => { if (o.value) o.hidden = q && !o.textContent.toLocaleLowerCase('tr-TR').includes(q); });
+          const ilk = $$('option', sel).find((o) => o.value && !o.hidden);
+          if (q && ilk && !k.sourceId) { sel.value = ilk.value; k.sourceId = ilk.value; }
+        }
+      }
+      onizle();
+    });
+    m.addEventListener('change', (e) => {
+      const el = e.target;
+      const kal = el.closest('.kalem');
+      if (kal && el.dataset.f) v.kalemler[+kal.dataset.i][el.dataset.f] = el.value;
+      if (kal && el.dataset.af) v.kalemler[+kal.dataset.i].aktaran[el.dataset.af] = el.value;
+      if (kal && el.matches('[data-aktaran]')) {
+        const k = v.kalemler[+kal.dataset.i];
+        if (el.checked) k.aktaran = { sourceId: '', sayfa: '' }; else delete k.aktaran;
+        kalemCiz();
+        return;
+      }
+      onizle();
+    });
+    m.addEventListener('click', (e) => {
+      const kal = e.target.closest('.kalem');
+      if (e.target.matches('[data-kaldir]') && kal) { v.kalemler.splice(+kal.dataset.i, 1); kalemCiz(); }
+    });
+    $('[data-kalem-ekle]', m).onclick = () => { v.kalemler.push({ sourceId: '', sayfa: '', onEk: '' }); kalemCiz(); };
+    $('[data-yeni-kaynak]', m).onclick = () => kaynakPenceresi(null, (yeni) => {
+      const bos = v.kalemler.find((k) => !k.sourceId);
+      if (bos) bos.sourceId = yeni.id; else v.kalemler.push({ sourceId: yeni.id, sayfa: '', onEk: '' });
+      kalemCiz();
+    });
+    $('[data-kaydet]', m).onclick = () => {
+      v.kalemler = v.kalemler.filter((k) => k.sourceId);
+      v.kalemler.forEach((k) => { if (k.aktaran && !k.aktaran.sourceId) delete k.aktaran; });
+      if (!v.kalemler.length && !v.aciklama.trim()) { bildir('Bir kaynak seçin ya da açıklama yazın.'); return; }
+      const eksikSayfa = v.kalemler.some((k) => {
+        const s = S.kaynaklar.find((x) => x.id === k.sourceId);
+        return s && !['karar', 'internet'].includes(s.tur) && !String(k.sayfa || '').trim();
+      });
+      const bitir = () => {
+        if (duzenle) {
+          editor.chain().focus().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { veri: v }); return true; }).run();
+        } else {
+          editor.chain().insertContentAt(insertPos, { type: 'dipnot', attrs: { veri: v } }).setTextSelection(insertPos + 1).focus().run();
+        }
+        kapat();
+      };
+      if (eksikSayfa) onay('Sayfa numarası girilmemiş bir kaynak var. Kılavuz atıflarda sayfa ister. Yine de kaydedilsin mi?', 'Sayfasız kaydet', 'Sayfayı gireyim').then((e) => e && bitir());
+      else bitir();
+    };
+    const sil = $('[data-sil]', m);
+    if (sil) sil.onclick = () => { editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run(); kapat(); };
+    kalemCiz();
+  });
+}
+
+// ---------- kaynak penceresi ----------
+const ALANLAR = {
+  kitap: [['baslik', 'Eser adı'], ['kisaAd', 'Kısa ad (aynı yazarın birden çok eseri varsa)'], ['cilt', 'Cilt'], ['baski', 'Baskı', 'ör. 5. Bası'], ['cevirmen', 'Çeviren'], ['editor', 'Editör'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
+  makale: [['baslik', 'Makale adı'], ['kisaAd', 'Kısa ad'], ['dergi', 'Dergi adı'], ['cilt', 'Cilt'], ['sayi', 'Sayı'], ['yil', 'Yıl'], ['sayfaAraligi', 'Sayfa aralığı', 'ör. 101-140']],
+  bolum: [['baslik', 'Bölüm adı'], ['kisaAd', 'Kısa ad'], ['kitapBaslik', 'Kitap adı'], ['editor', 'Editör(ler)'], ['baski', 'Baskı'], ['sehir', 'Şehir'], ['yil', 'Yıl'], ['sayfaAraligi', 'Sayfa aralığı']],
+  tez: [['baslik', 'Tez adı'], ['kisaAd', 'Kısa ad'], ['tezTuru', 'Tez türü', '', ['Doktora Tezi', 'Yüksek Lisans Tezi']], ['universite', 'Üniversite'], ['enstitu', 'Enstitü'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
+  karar: [['mahkeme', 'Mahkeme', '', ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlık Mahkemesi', 'Bölge Adliye Mahkemesi', 'Bölge İdare Mahkemesi', 'AİHM']], ['daire', 'Daire / Kurul', 'ör. 4. Ceza Dairesi, Ceza Genel Kurulu'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy'], ['esas', 'Esas no', 'yıl/no'], ['karar', 'Karar no', 'yıl/no'], ['yayin', 'Yayın kaynağı', '', ['UYAP-Mevzuat', 'Kazancı', 'YKD', 'Lexpera', 'Legalbank', 'AYM Kararlar Bilgi Bankası', 'Resmî Gazete', '']]],
+  internet: [['kurum', 'Kurum (yazar yoksa)'], ['baslik', 'Sayfa başlığı'], ['kisaAd', 'Kısa ad'], ['url', 'Adres (URL)'], ['erisim', 'Erişim tarihi', 'gg.aa.yyyy']],
+};
+const YAZARLI = ['kitap', 'makale', 'bolum', 'tez', 'internet'];
+
+function kaynakPenceresi(id, sonra) {
+  const mevcut = id ? S.kaynaklar.find((s) => s.id === id) : null;
+  const k = mevcut ? JSON.parse(JSON.stringify(mevcut)) : { id: uid(), tur: 'kitap', yazarlar: [{ soyad: '', ad: '' }] };
+  if (!k.yazarlar) k.yazarlar = [];
+
+  modalAc(`<h2>${mevcut ? 'Kaynağı düzenle' : 'Yeni kaynak'}</h2><div data-govde></div>`, (m, kapat) => {
+    const ciz = () => {
+      const alanlar = ALANLAR[k.tur];
+      if (k.tur === 'internet' && !k.erisim) k.erisim = bugun();
+      if (k.tur === 'tez' && !k.tezTuru) k.tezTuru = 'Doktora Tezi';
+      $('[data-govde]', m).innerHTML = `
+        <div class="sekmeler">${Object.entries(TURLER).map(([t, ad]) => `<button class="sekme${t === k.tur ? ' aktif' : ''}" data-tur="${t}">${ad}</button>`).join('')}</div>
+        ${k.tur === 'karar' ? `<label class="alan">UYAP / Kazancı'dan karar başlığını yapıştırın
+            <textarea rows="2" data-yapistir placeholder="ör. Yargıtay 4. Ceza Dairesi 2023/1234 E., 2024/567 K., 12.03.2024"></textarea></label>
+            <button class="ikincil" data-ayristir>Künyeyi ayıkla</button>` : ''}
+        ${YAZARLI.includes(k.tur) ? `<div class="yazarlar"><div class="etiket">Yazar(lar)</div>
+          ${k.yazarlar.map((y, i) => `<div class="yazar" data-i="${i}"><input data-y="soyad" placeholder="Soyadı" value="${esc(y.soyad)}"><input data-y="ad" placeholder="Adı" value="${esc(y.ad)}"><button class="kucuk-btn" data-ysil aria-label="Yazarı çıkar">✕</button></div>`).join('')}
+          <button class="ikincil kucuk" data-yekle>+ Yazar</button></div>` : ''}
+        <div class="alanlar">${alanlar.map(([f, et, ph, sec]) => sec
+          ? `<label class="alan">${et}<select data-k="${f}">${sec.map((o) => `<option${(k[f] || '') === o ? ' selected' : ''} value="${esc(o)}">${o || '(yok)'}</option>`).join('')}</select></label>`
+          : `<label class="alan">${et}<input data-k="${f}" value="${esc(k[f])}" placeholder="${esc(ph || '')}"></label>`).join('')}
+          ${k.tur === 'tez' ? `<label class="kutu"><input type="checkbox" data-yayimlanmis ${k.yayimlanmis ? 'checked' : ''}> Yayımlanmış tez</label>` : ''}
+        </div>
+        <label class="alan">Notum (dipnota girmez — özet, hangi bölümde kullanacağım vb.)<textarea rows="2" data-k="not">${esc(k.not)}</textarea></label>
+        <div class="onizleme"><span class="soluk kucuk">Kaynakçada</span><div data-onizleme></div></div>
+        <div class="butonlar">
+          ${mevcut ? '<button class="tehlike" data-sil>Sil</button>' : ''}
+          <span style="flex:1"></span>
+          <button class="ikincil" data-kapat>Vazgeç</button>
+          <button class="birincil" data-kaydet>Kaydet</button>
+        </div>`;
+      $$('[data-kapat]', m).forEach((b) => b.addEventListener('click', kapat));
+      onizle();
+    };
+    const onizle = () => { $('[data-onizleme]', m).innerHTML = parcaHTML(kaynakcaParcalari(k)); };
+    m.addEventListener('input', (e) => {
+      const el = e.target;
+      if (el.dataset.k) k[el.dataset.k] = el.value;
+      if (el.dataset.y) k.yazarlar[+el.closest('.yazar').dataset.i][el.dataset.y] = el.value;
+      onizle();
+    });
+    m.addEventListener('change', (e) => {
+      if (e.target.dataset.k) { k[e.target.dataset.k] = e.target.value; onizle(); }
+      if (e.target.matches('[data-yayimlanmis]')) { k.yayimlanmis = e.target.checked; onizle(); }
+    });
+    m.addEventListener('click', async (e) => {
+      const t = e.target;
+      if (t.dataset.tur) { k.tur = t.dataset.tur; if (YAZARLI.includes(k.tur) && !k.yazarlar.length) k.yazarlar.push({ soyad: '', ad: '' }); ciz(); }
+      if (t.matches('[data-yekle]')) { k.yazarlar.push({ soyad: '', ad: '' }); ciz(); }
+      if (t.matches('[data-ysil]')) { k.yazarlar.splice(+t.closest('.yazar').dataset.i, 1); ciz(); }
+      if (t.matches('[data-ayristir]')) {
+        const r = kararAyristir($('[data-yapistir]', m).value);
+        Object.assign(k, Object.fromEntries(Object.entries(r).filter(([, v]) => v)));
+        ciz();
+        bildir('Künye ayıklandı — lütfen kontrol edin.');
+      }
+      if (t.matches('[data-kaydet]')) {
+        if (!YAZARLI.includes(k.tur)) k.yazarlar = [];
+        k.yazarlar = k.yazarlar.filter((y) => (y.soyad || '').trim() || (y.ad || '').trim());
+        if (k.tur === 'karar' ? !(k.mahkeme && (k.esas || k.karar || k.tarih)) : !(k.baslik || '').trim()) { bildir(k.tur === 'karar' ? 'Mahkeme ve en az esas/karar no ya da tarih gerekli.' : 'Başlık gerekli.'); return; }
+        if (mevcut) Object.assign(mevcut, k); else S.kaynaklar.push(k);
+        kaydetPlanla(); hepsiniCiz(); kapat();
+        if (sonra) sonra(k);
+      }
+      if (t.matches('[data-sil]')) {
+        const kullanim = dipnotKonumlari().filter((d) => (d.veri.kalemler || []).some((x) => x.sourceId === k.id || x.aktaran?.sourceId === k.id)).length;
+        const ok = await onay(kullanim ? `Bu kaynağa ${kullanim} dipnotta atıf var. Silerseniz o dipnotlarda "[silinmiş kaynak]" yazacak.` : 'Kaynak kütüphaneden silinecek.', 'Sil');
+        if (!ok) return;
+        S.kaynaklar = S.kaynaklar.filter((s) => s.id !== k.id);
+        kaydetPlanla(); hepsiniCiz(); kapat();
+      }
+    });
+    ciz();
+  });
+}
+
+// ---------- tez bilgileri ----------
+const ONERILEN_KISALTMALAR = [['AİHM', 'Avrupa İnsan Hakları Mahkemesi'], ['AİHS', 'Avrupa İnsan Hakları Sözleşmesi'], ['AYM', 'Anayasa Mahkemesi'], ['Bkz.', 'Bakınız'], ['C.', 'Cilt'], ['CD', 'Ceza Dairesi'], ['CGK', 'Ceza Genel Kurulu'], ['CMK', 'Ceza Muhakemesi Kanunu'], ['E.', 'Esas'], ['Ed.', 'Editör'], ['HD', 'Hukuk Dairesi'], ['HGK', 'Hukuk Genel Kurulu'], ['K.', 'Karar'], ['Karş.', 'Karşılaştırınız'], ['m.', 'Madde'], ['RG', 'Resmî Gazete'], ['S.', 'Sayı'], ['s.', 'Sayfa'], ['ss.', 'Sayfa aralığı'], ['T.', 'Tarih'], ['TCK', 'Türk Ceza Kanunu'], ['vd.', 've devamı'], ['YKD', 'Yargıtay Kararları Dergisi']];
+
+function tezBilgileriPenceresi() {
+  const p = S.proje;
+  const alan = (f, et, ph = '') => `<label class="alan">${et}<input data-p="${f}" value="${esc(p[f])}" placeholder="${esc(ph)}"></label>`;
+  const metin = (f, et, sayac) => `<label class="alan">${et}${sayac ? ` <span class="sayac" data-sayac="${f}"></span>` : ''}<textarea rows="5" data-p="${f}">${esc(p[f])}</textarea></label>`;
+  modalAc(`<h2>Tez bilgileri ve ön sayfalar</h2>
+    <div class="ikili">${alan('baslik', 'Tez başlığı (Türkçe)')}${alan('baslikEn', 'Tez başlığı (İngilizce)')}${alan('yazar', 'Hazırlayan', 'Ad SOYAD')}${alan('danisman', 'Danışman', 'Prof. Dr. Ad SOYAD')}${alan('anabilim', 'Anabilim dalı')}${alan('bilimDali', 'Bilim dalı', 'ör. Ceza ve Ceza Muhakemesi Hukuku')}${alan('sehir', 'Şehir')}${alan('yil', 'Yıl')}</div>
+    ${metin('onsoz', 'Önsöz (isteğe bağlı)')}
+    ${metin('ozet', 'Özet — en fazla 250 kelime, kaynak gösterilmez', true)}
+    ${alan('anahtar', 'Anahtar kelimeler', 'virgülle ayırın')}
+    ${metin('abstract', 'Abstract', true)}
+    ${alan('keywords', 'Keywords')}
+    <div class="etiket">Kısaltmalar</div>
+    <div data-kisaltmalar></div>
+    <div class="satir-buton"><button class="ikincil kucuk" data-kekle>+ Kısaltma</button><button class="ikincil kucuk" data-koner>Hukuk kısaltmalarını ekle</button></div>
+    <div class="butonlar"><button class="birincil" data-kapat>Tamam</button></div>`, (m) => {
+    const sayac = () => $$('[data-sayac]', m).forEach((s) => { const n = kelime(p[s.dataset.sayac]); s.textContent = `${n} / 250`; s.classList.toggle('kirmizi', n > 250); });
+    const kCiz = () => {
+      $('[data-kisaltmalar]', m).innerHTML = p.kisaltmalar.map((k, i) => `<div class="yazar" data-i="${i}"><input data-kk="k" value="${esc(k.k)}" placeholder="Kısaltma" style="max-width:110px"><input data-kk="a" value="${esc(k.a)}" placeholder="Açılımı"><button class="kucuk-btn" data-ksil aria-label="Sil">✕</button></div>`).join('') || '<p class="soluk kucuk">Henüz kısaltma yok.</p>';
+    };
+    m.addEventListener('input', (e) => {
+      const el = e.target;
+      if (el.dataset.p) { p[el.dataset.p] = el.value; sayac(); }
+      if (el.dataset.kk) p.kisaltmalar[+el.closest('.yazar').dataset.i][el.dataset.kk] = el.value;
+      kaydetPlanla();
+    });
+    m.addEventListener('click', (e) => {
+      if (e.target.matches('[data-kekle]')) { p.kisaltmalar.push({ k: '', a: '' }); kCiz(); }
+      if (e.target.matches('[data-ksil]')) { p.kisaltmalar.splice(+e.target.closest('.yazar').dataset.i, 1); kCiz(); kaydetPlanla(); }
+      if (e.target.matches('[data-koner]')) {
+        const var_ = new Set(p.kisaltmalar.map((k) => k.k));
+        ONERILEN_KISALTMALAR.forEach(([k, a]) => { if (!var_.has(k)) p.kisaltmalar.push({ k, a }); });
+        p.kisaltmalar.sort((a, b) => a.k.localeCompare(b.k, 'tr'));
+        kCiz(); kaydetPlanla();
+        bildir('Eklendi — kullanmadıklarınızı silin.');
+      }
+    });
+    $$('[data-kapat]', m).forEach((b) => b.addEventListener('click', () => { planCiz(); }));
+    kCiz(); sayac();
+  });
+}
+
+// ---------- sürümler & yedek ----------
+async function surumlerPenceresi() {
+  const list = await surumler();
+  modalAc(`<h2>Sürüm geçmişi</h2>
+    <p class="soluk kucuk">Her gün ilk açılışta otomatik sürüm alınır. Önemli bir değişiklikten önce elle de sürüm kaydedin.</p>
+    <div class="satir-buton"><input data-etiket placeholder="Sürüm adı (ör. danışmana gönderilen)" style="flex:1"><button class="birincil" data-kaydet>Şimdi kaydet</button></div>
+    <div class="surum-liste">${list.length ? list.map((s) => `<div class="surum"><div><b>${saat(s.zaman)}</b><div class="soluk kucuk">${esc(s.etiket || '')} · ${kelime(belgeMetni(s.veri.doc)).toLocaleString('tr-TR')} kelime</div></div><button class="ikincil kucuk" data-geri="${s.zaman}">Geri yükle</button></div>`).join('') : '<p class="soluk">Henüz sürüm yok.</p>'}</div>
+    <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+    $('[data-kaydet]', m).onclick = async () => {
+      await kaydetSimdi();
+      await surumEkle({ ...S, doc: editor.getJSON() }, $('[data-etiket]', m).value || 'Elle kaydedildi');
+      kapat(); bildir('Sürüm kaydedildi.'); surumlerPenceresi();
+    };
+    m.addEventListener('click', async (e) => {
+      const z = e.target.dataset.geri;
+      if (!z) return;
+      const s = list.find((x) => String(x.zaman) === z);
+      if (!(await onay(`${saat(s.zaman)} sürümüne dönülecek. Şu anki hali de önce sürüm olarak saklanacak, kaybolmaz.`, 'Geri yükle'))) return;
+      await surumEkle({ ...S, doc: editor.getJSON() }, 'Geri yüklemeden önce');
+      veriyiYukle(s.veri);
+      kapat(); bildir('Sürüm geri yüklendi.');
+    });
+  });
+}
+function belgeMetni(doc) {
+  let t = '';
+  const g = (n) => { if (n.text) t += n.text + ' '; (n.content || []).forEach(g); };
+  if (doc) g(doc);
+  return t;
+}
+async function indir(blob, ad) {
+  // Claude artifact içinde açıldıysa platformun indirme izni kullanılır
+  if (window.claude && window.claude.use) {
+    let d = null;
+    try { d = await Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 4000))]); } catch (e) { d = null; }
+    if (d) {
+      try { await d.save({ filename: ad, data: blob }); } catch (e) { bildir('İndirme yapılmadı.'); }
+      return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = ad;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+const dosyaTarih = () => { const d = new Date(); const z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}`; };
+
+function yedekPenceresi() {
+  modalAc(`<h2>Yedek</h2>
+    <p>Tezin tamamı (metin, dipnotlar, kaynaklar, tez bilgileri) tek dosyada. Bu dosyayla başka cihazda kaldığınız yerden devam edebilirsiniz.</p>
+    <p class="soluk kucuk">Drive ile otomatik eşitleme bir sonraki sürümde geliyor. O zamana kadar haftada bir yedek indirmeniz önerilir.</p>
+    <div class="satir-buton"><button class="birincil" data-indir>Yedeği indir (.json)</button>
+    <label class="ikincil dugme-etiket">Yedekten yükle<input type="file" accept=".json,application/json" data-yukle hidden></label></div>
+    <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+    $('[data-indir]', m).onclick = async () => {
+      await kaydetSimdi();
+      indir(new Blob([JSON.stringify({ tezMasasi: 1, ...S, doc: editor.getJSON() })], { type: 'application/json' }), `tez-yedek_${dosyaTarih()}.json`);
+    };
+    $('[data-yukle]', m).onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const v = JSON.parse(await f.text());
+        if (!v.doc || !v.proje) throw new Error('biçim');
+        if (!(await onay('Yedekteki tez açılacak. Şu anki hali önce sürüm olarak saklanacak.', 'Yükle'))) return;
+        await surumEkle({ ...S, doc: editor.getJSON() }, 'Yedek yüklemeden önce');
+        veriyiYukle(v);
+        kapat(); bildir('Yedek yüklendi.');
+      } catch (err) { bildir('Bu dosya geçerli bir tez yedeği değil.'); }
+    };
+  });
+}
+
+function veriyiYukle(v) {
+  S.proje = { ...S.proje, ...v.proje };
+  S.kaynaklar = v.kaynaklar || [];
+  editor.commands.setContent(v.doc || VARSAYILAN_DOC);
+  kaydetPlanla();
+  hepsiniCiz();
+}
+
+async function wordeAktar() {
+  const ham = hamSayisi();
+  if (ham && !(await onay(`Metinde ${ham} ham alıntı (sarı işaretli) var. Kendi cümlenize çevrilmemiş ya da tırnağa alınmamış alıntılar benzerlik raporunu yükseltir. Yine de aktarılsın mı?`, 'Aktar', 'Önce düzelteyim'))) return;
+  const bos = dipnotKonumlari().filter((d) => !(d.veri.kalemler || []).length && !(d.veri.aciklama || '').trim()).length;
+  if (bos) bildir(`${bos} boş dipnot var.`);
+  durum('Word dosyası hazırlanıyor…');
+  try {
+    await kaydetSimdi();
+    const blob = await wordOlustur({ proje: S.proje, doc: editor.getJSON(), kaynaklar: S.kaynaklar });
+    const ad = (S.proje.baslik || 'tez').slice(0, 40).replace(/[^\wçğıöşüÇĞİÖŞÜ -]/g, '').trim().replace(/\s+/g, '-') || 'tez';
+    await indir(blob, `${ad}_${dosyaTarih()}.docx`);
+    durum('Word dosyası indirildi', true);
+    bildir('Word açılınca "alanları güncelle" sorusuna Evet deyin — içindekiler dolar.');
+  } catch (e) {
+    console.error(e);
+    durum('Word dosyası oluşturulamadı', false, true);
+  }
+}
+
+// ---------- konuşarak yazma ----------
+let ses = null;
+let sesAcik = false;
+const SES_KOMUT = [
+  [/\s*\b(nokta)\b\s*/gi, '. '], [/\s*\b(virgül)\b\s*/gi, ', '], [/\s*\biki nokta\b\s*/gi, ': '], [/\s*\bnoktalı virgül\b\s*/gi, '; '],
+  [/\s*\bsoru işareti\b\s*/gi, '? '], [/\s*\bünlem\b\s*/gi, '! '], [/\s*\btırnak aç\b\s*/gi, ' "'], [/\s*\btırnak kapat\b\s*/gi, '" '],
+  [/\s*\bparantez aç\b\s*/gi, ' ('], [/\s*\bparantez kapat\b\s*/gi, ') '],
+];
+function sesDuzelt(t) {
+  let s = ' ' + t + ' ';
+  s = s.replace(/\bnoktalı virgül\b/gi, '§NV§').replace(/\biki nokta\b/gi, '§IN§');
+  SES_KOMUT.forEach(([re, r]) => { s = s.replace(re, r); });
+  s = s.replace(/§NV§/g, '; ').replace(/§IN§/g, ': ');
+  s = s.replace(/\s+([.,;:?!)])/g, '$1').replace(/\s{2,}/g, ' ');
+  return s.trimStart();
+}
+function sesBaslat() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { bildir('Bu tarayıcı konuşarak yazmayı desteklemiyor. Chrome kullanın.'); return; }
+  if (sesAcik) { sesAcik = false; ses && ses.stop(); sesDurum(); return; }
+  ses = new SR();
+  ses.lang = 'tr-TR';
+  ses.continuous = true;
+  ses.interimResults = true;
+  ses.onresult = (e) => {
+    let gecici = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      const t = r[0].transcript;
+      if (r.isFinal) {
+        if (/\byeni paragraf\b/i.test(t)) {
+          const parcalar = t.split(/\byeni paragraf\b/i);
+          parcalar.forEach((p, j) => {
+            if (p.trim()) editor.chain().focus().insertContent(sesDuzelt(p)).run();
+            if (j < parcalar.length - 1) editor.chain().focus().splitBlock().run();
+          });
+        } else if (/^\s*dipnot\s*$/i.test(t)) {
+          dipnotPenceresi(null, null);
+        } else {
+          const once = editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 1), editor.state.selection.from);
+          let metin = sesDuzelt(t);
+          if (once && !/\s/.test(once) && !/^[.,;:?!)]/.test(metin)) metin = ' ' + metin;
+          editor.chain().focus().insertContent(metin).run();
+        }
+      } else gecici += t;
+    }
+    $('#ses-gecici').textContent = gecici;
+  };
+  ses.onend = () => { if (sesAcik) { try { ses.start(); } catch (e) {} } else sesDurum(); };
+  ses.onerror = (e) => {
+    if (e.error === 'not-allowed') { sesAcik = false; bildir('Mikrofon izni verilmedi.'); }
+    if (e.error === 'network') { sesAcik = false; bildir('Konuşarak yazma internet bağlantısı ister.'); }
+    sesDurum();
+  };
+  sesAcik = true;
+  ses.start();
+  sesDurum();
+}
+function sesDurum() {
+  $('#ses-btn').classList.toggle('dinliyor', sesAcik);
+  $('#ses-bant').hidden = !sesAcik;
+  if (!sesAcik) $('#ses-gecici').textContent = '';
+}
+
+// ---------- arayüz ----------
+const IKON = {
+  mik: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  geri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
+  ileri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>',
+  alinti: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 7h4v4H7zM7 11c0 3-1 5-3 6M15 7h4v4h-4zM15 11c0 3-1 5-3 6"/></svg>',
+};
+
+function arayuz() {
+  document.body.innerHTML = `
+  <header class="ust">
+    <div class="marka"><div class="logo">T</div><div><div class="ad">Tez Masası</div><div class="alt-ad" id="tez-adi"></div></div></div>
+    <div class="arac" role="toolbar" aria-label="Biçim">
+      <button class="vurgu" data-komut="dipnot" title="İmlecin olduğu yere dipnot ekle">¹ Dipnot</button>
+      <button id="ses-btn" class="ses" data-komut="ses" title="Konuşarak yaz">${IKON.mik}<span>Konuş</span></button>
+      <select id="blok-turu" aria-label="Paragraf türü">
+        <option value="0">Normal metin</option><option value="1">Bölüm başlığı</option><option value="2">Alt başlık</option><option value="3">Alt-alt başlık</option>
+      </select>
+      <button data-komut="bold" title="Kalın (Ctrl+B)"><b>K</b></button>
+      <button data-komut="italic" title="İtalik (Ctrl+I)"><i>İ</i></button>
+      <button data-komut="underline" title="Altı çizili (Ctrl+U)"><u>A</u></button>
+      <button data-komut="alinti" title="Blok alıntı (uzun alıntılar için)">${IKON.alinti}</button>
+      <button data-komut="ham" class="ham-btn" title="Seçili metni ham alıntı olarak işaretle / kaldır">Ham</button>
+      <button data-komut="undo" title="Geri al" aria-label="Geri al">${IKON.geri}</button>
+      <button data-komut="redo" title="Yinele" aria-label="Yinele">${IKON.ileri}</button>
+    </div>
+    <div class="sag-arac">
+      <button data-komut="bilgi">Tez bilgileri</button>
+      <button data-komut="surum">Sürümler</button>
+      <button data-komut="yedek">Yedek</button>
+      <button class="beyaz" data-komut="word">Word'e aktar</button>
+      <span id="durum" class="durum">Açılıyor…</span>
+    </div>
+  </header>
+  <div id="ses-bant" class="ses-bant" hidden><span class="nokta"></span> Dinliyorum… <span id="ses-gecici"></span><span class="soluk kucuk">Komutlar: nokta · virgül · iki nokta · soru işareti · yeni paragraf · dipnot</span></div>
+  <div class="govde">
+    <aside class="panel sol" id="p-plan" aria-label="Tez planı">
+      <div class="panel-baslik">TEZ PLANI</div>
+      <div id="plan-liste" class="plan-liste"></div>
+      <button class="ikincil kucuk" data-komut="bolum-ekle">+ Bölüm ekle</button>
+      <div id="istatistik" class="istatistik"></div>
+    </aside>
+    <main class="orta" id="p-yaz">
+      <div id="kaldigin" class="kaldigin" hidden></div>
+      <div class="sayfa"><div id="editor"></div></div>
+    </main>
+    <aside class="panel sag" id="p-sag" aria-label="Dipnotlar ve kaynaklar">
+      <div class="sekmeler ust-sekme">
+        <button class="sekme aktif" data-sag="dipnot">Dipnotlar</button>
+        <button class="sekme" data-sag="kaynak">Kaynaklar</button>
+      </div>
+      <div data-sag-icerik="dipnot"><div id="dipnot-liste" class="liste"></div></div>
+      <div data-sag-icerik="kaynak" hidden>
+        <div class="satir-buton"><input id="kaynak-ara" type="search" placeholder="Kaynaklarda ara…" style="flex:1"></div>
+        <div class="satir-buton"><button class="birincil kucuk" data-komut="kaynak-yeni">+ Kaynak</button><button class="ikincil kucuk" data-komut="karar-yeni">+ Karar yapıştır</button></div>
+        <div id="kaynak-liste" class="liste"></div>
+      </div>
+    </aside>
+  </div>
+  <nav class="alt-menu" aria-label="Bölümler">
+    <button data-mobil="yaz" class="aktif">Yaz</button>
+    <button data-mobil="plan">Plan</button>
+    <button data-mobil="dipnot">Dipnotlar</button>
+    <button data-mobil="kaynak">Kaynaklar</button>
+    <button data-mobil="diger">Diğer</button>
+  </nav>`;
+}
+
+function sagSekme(ad) {
+  $$('[data-sag]').forEach((b) => b.classList.toggle('aktif', b.dataset.sag === ad));
+  $$('[data-sag-icerik]').forEach((d) => { d.hidden = d.dataset.sagIcerik !== ad; });
+}
+
+function mobil(ad) {
+  $$('[data-mobil]').forEach((b) => b.classList.toggle('aktif', b.dataset.mobil === ad));
+  if (ad === 'diger') {
+    modalAc(`<h2>Diğer</h2><div class="dikey">
+      <button class="ikincil" data-g="bilgi">Tez bilgileri ve ön sayfalar</button>
+      <button class="ikincil" data-g="surum">Sürüm geçmişi</button>
+      <button class="ikincil" data-g="yedek">Yedek indir / yükle</button>
+      <button class="birincil" data-g="word">Word'e aktar</button></div>
+      <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+      m.addEventListener('click', (e) => { const g = e.target.dataset.g; if (g) { kapat(); komut(g); } });
+    });
+    mobil('yaz');
+    return;
+  }
+  document.body.dataset.mobil = ad;
+  if (ad === 'dipnot' || ad === 'kaynak') sagSekme(ad);
+}
+
+function komut(k) {
+  const c = editor.chain().focus();
+  switch (k) {
+    case 'dipnot': dipnotPenceresi(null, null); break;
+    case 'ses': sesBaslat(); break;
+    case 'bold': c.toggleBold().run(); break;
+    case 'italic': c.toggleItalic().run(); break;
+    case 'underline': c.toggleUnderline().run(); break;
+    case 'alinti': c.toggleBlockquote().run(); break;
+    case 'ham': c.toggleMark('ham').run(); break;
+    case 'undo': c.undo().run(); break;
+    case 'redo': c.redo().run(); break;
+    case 'bilgi': tezBilgileriPenceresi(); break;
+    case 'surum': surumlerPenceresi(); break;
+    case 'yedek': yedekPenceresi(); break;
+    case 'word': wordeAktar(); break;
+    case 'kaynak-yeni': kaynakPenceresi(null); break;
+    case 'karar-yeni': kaynakPenceresi(null); setTimeout(() => { const b = $('.modal [data-tur="karar"]'); if (b) b.click(); setTimeout(() => $('.modal [data-yapistir]')?.focus(), 50); }, 20); break;
+    case 'bolum-ekle': {
+      const son = editor.state.doc.content.size;
+      editor.chain().focus().insertContentAt(son, [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'YENİ BÖLÜM' }] }, { type: 'paragraph' }]).run();
+      editor.commands.setTextSelection(son + 1);
+      mobil('yaz');
+      break;
+    }
+    default:
+  }
+}
+
+function olaylar() {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-komut]');
+    if (b && !b.closest('.modal')) { komut(b.dataset.komut); return; }
+    const pl = e.target.closest('.plan-oge');
+    if (pl) { const pos = +pl.dataset.pos; editor.chain().focus().setTextSelection(pos + 1).scrollIntoView().run(); gorunur(pos); mobil('yaz'); return; }
+    const dn = e.target.closest('.dn-oge');
+    if (dn) {
+      const k = dipnotKonumlari()[+dn.dataset.i];
+      if (k) { editor.chain().focus().setTextSelection(k.pos).scrollIntoView().run(); gorunur(k.pos); dipnotPenceresi(k.pos, k.veri); }
+      return;
+    }
+    const ko = e.target.closest('.kaynak-oge');
+    if (ko) { kaynakPenceresi(ko.dataset.id); return; }
+    const sg = e.target.closest('[data-sag]');
+    if (sg) { sagSekme(sg.dataset.sag); return; }
+    const mb = e.target.closest('[data-mobil]');
+    if (mb) { mobil(mb.dataset.mobil); return; }
+  });
+  $('#blok-turu').addEventListener('change', (e) => {
+    const v = +e.target.value;
+    if (v) editor.chain().focus().setHeading({ level: v }).run(); else editor.chain().focus().setParagraph().run();
+  });
+  $('#kaynak-ara').addEventListener('input', kaynaklarCiz);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); kaydetSimdi(); }
+    if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'd') { e.preventDefault(); dipnotPenceresi(null, null); }
+  });
+}
+
+function gorunur(pos) {
+  try {
+    const dom = editor.view.domAtPos(pos).node;
+    const el = dom.nodeType === 1 ? dom : dom.parentElement;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  } catch (e) {}
+}
+
+function kaldiginYer() {
+  const pos = Math.min(S.imlec || 1, editor.state.doc.content.size);
+  const b = bulunduguBaslik(pos);
+  const kutu = $('#kaldigin');
+  if (!S.guncelleme) return;
+  kutu.hidden = false;
+  kutu.innerHTML = `<div><b>Kaldığın yer:</b> ${esc(b ? b.text : 'tezin başı')} <span class="soluk kucuk">· son çalışma ${saat(S.guncelleme)}</span></div><button class="birincil kucuk" data-devam>Devam et</button><button class="kucuk-btn" data-gizle aria-label="Kapat">✕</button>`;
+  $('[data-devam]', kutu).onclick = () => { editor.chain().focus().setTextSelection(pos).scrollIntoView().run(); gorunur(pos); kutu.hidden = true; };
+  $('[data-gizle]', kutu).onclick = () => { kutu.hidden = true; };
+}
+
+async function baslat() {
+  arayuz();
+  let kayit = null;
+  try { kayit = await oku('proje'); } catch (e) { console.error(e); }
+  if (kayit) {
+    S.proje = { ...S.proje, ...kayit.proje };
+    S.kaynaklar = kayit.kaynaklar || [];
+    S.imlec = kayit.imlec || 1;
+    S.guncelleme = kayit.guncelleme || 0;
+  }
+  editor = new Editor({
+    element: $('#editor'),
+    extensions: [
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, codeBlock: false, code: false, horizontalRule: false, link: { openOnClick: false } }),
+      Dipnot, Ham,
+    ],
+    content: kayit?.doc || VARSAYILAN_DOC,
+    editorProps: { attributes: { class: 'tez-metin', spellcheck: 'true', lang: 'tr' } },
+    onUpdate: () => { kaydetPlanla(); hepsiniCiz(); },
+    onSelectionUpdate: () => { araclarGuncelle(); clearTimeout(cizZam); cizZam = setTimeout(planCiz, 250); },
+  });
+  window.__tez = { editor, S };
+  olaylar();
+  hepsiniCiz();
+  $('#tez-adi').textContent = S.proje.baslik || 'Selçuk SBE · Kamu Hukuku kılavuzu';
+  durum(kayit ? 'Cihazda kayıtlı' : 'Yeni tez', true);
+  kaldiginYer();
+  // günlük otomatik sürüm
+  const gun = new Date().toISOString().slice(0, 10);
+  try {
+    if (kayit && (await oku('sonSurumGunu')) !== gun) { await surumEkle(kayit, 'Günlük otomatik'); await yaz('sonSurumGunu', gun); }
+  } catch (e) {}
+  kaliciIste();
+}
+
+baslat();
