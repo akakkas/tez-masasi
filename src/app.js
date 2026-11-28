@@ -634,8 +634,8 @@ function sesBaslat() {
   ses = new SR();
   ses.lang = 'tr-TR';
   // Android Chrome'da sürekli mod güvenilmez (sonuç vermeyebilir/tekrar edebilir): her cümlede yeniden başlatılır
-  const android = /Android/i.test(navigator.userAgent);
-  ses.continuous = !android;
+  ses.continuous = true;
+  sonFinal = '';
   ses.interimResults = true;
   ses.maxAlternatives = 1;
   ses.onresult = (e) => { try { sesSonuc(e); } catch (err) {
@@ -644,7 +644,7 @@ function sesBaslat() {
     for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) editor.chain().focus().insertContent(' ' + e.results[i][0].transcript).run();
     sesMesaj('Biçimlendirme hatası: ' + (err && err.message));
   } };
-  ses.onend = () => { if (sesAcik) { setTimeout(() => { if (sesAcik) { try { ses.start(); } catch (e) {} } }, 150); } else sesDurum(); };
+  ses.onend = () => { sonFinal = ''; if (sesAcik) { setTimeout(() => { if (sesAcik) { try { ses.start(); } catch (e) {} } }, 400); } else sesDurum(); };
   ses.onerror = (e) => {
     const mesajlar = { 'not-allowed': 'Mikrofon izni verilmedi.', 'service-not-allowed': 'Tarayıcı ses tanıma hizmetine izin vermiyor.', network: 'Konuşarak yazma internet bağlantısı ister.', 'audio-capture': 'Mikrofon bulunamadı ya da başka uygulama kullanıyor.', 'language-not-supported': 'Türkçe ses tanıma bu cihazda yok.' };
     if (mesajlar[e.error]) { sesAcik = false; bildir(mesajlar[e.error]); sesDurum(); }
@@ -654,14 +654,22 @@ function sesBaslat() {
   try { ses.start(); } catch (err) { sesMesaj('Başlatılamadı: ' + err.message); }
   sesDurum();
 }
+let sonFinal = '';
+const ANDROID = /Android/i.test(navigator.userAgent);
 function sesMesaj(t) { const el = $('#ses-gecici'); if (el) el.textContent = t; }
 function sesSonuc(e) {
   {
     let gecici = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
-      const t = r[0].transcript;
+      let t = r[0].transcript;
       if (r.isFinal) {
+        // Android Chrome sürekli modda önceki cümleyi tekrar gönderebiliyor: sadece yeni kısmı al
+        const tam = t.trim();
+        if (ANDROID && sonFinal && tam.toLocaleLowerCase('tr-TR').startsWith(sonFinal.toLocaleLowerCase('tr-TR'))) t = tam.slice(sonFinal.length);
+        if (ANDROID && sonFinal && tam.toLocaleLowerCase('tr-TR') === sonFinal.toLocaleLowerCase('tr-TR')) continue;
+        sonFinal = tam;
+        if (!t.trim()) continue;
         if (/(^|\s)yeni paragraf(?=\s|$)/iu.test(t)) {
           const parcalar = t.split(/(?:^|\s)yeni paragraf(?=\s|$)/iu);
           parcalar.forEach((p, j) => {
@@ -676,7 +684,7 @@ function sesSonuc(e) {
         }
       } else gecici += t;
     }
-    $('#ses-gecici').textContent = gecici;
+    $('#ses-gecici').textContent = gecici || (sonFinal ? '✓ yazıldı: ' + sonFinal.slice(-60) : '');
   }
 }
 function sesDurum() {
