@@ -4,6 +4,7 @@ import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyris
 import { oku, yaz, surumEkle, surumler, surumGetir, kaliciIste } from './depo.js';
 import { wordOlustur, dipnotlariTopla } from './word.js';
 import { ocrOku } from './ocr.js';
+import * as Drive from './drive.js';
 
 // ---------- yardımcılar ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -548,6 +549,113 @@ function ocrPenceresi() {
   });
 }
 
+// ---------- Google Drive eşitleme ----------
+const cihazAdi = () => (/Android|iPhone/i.test(navigator.userAgent) ? 'Telefon' : /Windows|Macintosh|Linux/i.test(navigator.userAgent) ? 'Bilgisayar' : 'Cihaz');
+function driveCip(t, tur) {
+  const c = $('#drive-cip');
+  if (!c) return;
+  c.textContent = t;
+  c.className = 'drive-cip' + (tur ? ' ' + tur : '');
+}
+let tokenBekliyor = false;
+let driveZam = null;
+async function drivedenUygula(v) {
+  await surumEkle({ ...S, doc: editor.getJSON() }, "Drive'dan almadan önce (" + cihazAdi() + ')');
+  veriyiYukle(v, true);
+  S.guncelleme = v.guncelleme || Date.now();
+  await yaz('proje', { ...S, doc: editor.getJSON() });
+  sonKayit = S.guncelleme;
+  kirli = false;
+  if (kanal) kanal.postMessage({ guncelleme: sonKayit });
+}
+function catismaSor(uzak) {
+  return new Promise((res) => {
+    const uzakT = uzak.guncelleme ? saat(uzak.guncelleme) : 'bilinmiyor';
+    modalAc(`<h2>İki cihazda farklı değişiklik var</h2>
+      <p>Tez hem bu cihazda hem de <b>${esc(uzak.cihaz || 'başka bir cihazda')}</b> değiştirilmiş.</p>
+      <div class="surum"><div><b>Drive'daki</b><div class="soluk kucuk">${esc(uzak.cihaz || '')} · ${uzakT}</div></div></div>
+      <div class="surum"><div><b>Bu cihazdaki</b><div class="soluk kucuk">${cihazAdi()} · ${saat(S.guncelleme)}</div></div></div>
+      <p class="soluk kucuk">Hangisini seçerseniz seçin, diğeri "Sürümler"de saklanır; kaybolmaz.</p>
+      <div class="dikey"><button class="birincil" data-s="uzak">Drive'dakini al</button><button class="ikincil" data-s="yerel">Bu cihazdakini gönder</button><button class="ikincil" data-s="">Sonra karar vereyim</button></div>`, (m, kapat) => {
+      m.addEventListener('click', async (e) => {
+        const v = e.target.dataset.s;
+        if (v === undefined) return;
+        if (v === 'yerel') await surumEkle(uzak, "Drive'daki (üzerine yazılmadan önce)");
+        kapat(); res(v || null);
+      });
+    });
+  });
+}
+async function driveEsitle(etkilesimli) {
+  if (!Drive.CLIENT_ID) { driveCip('Drive: kurulum bekliyor', 'pasif'); return; }
+  if (!Drive.durum().bagli) { driveCip('Drive bağlı değil', 'pasif'); return; }
+  if (!navigator.onLine) { driveCip('Drive: çevrimdışı', 'bekle'); return; }
+  if (!Drive.tokenGecerli()) {
+    if (!etkilesimli) { tokenBekliyor = true; driveCip('Drive: eşitlemek için dokun', 'bekle'); return; }
+    try { await Drive.tokenAl(false); } catch (e) { driveCip('Drive: giriş yapılmadı', 'hata'); return; }
+  }
+  driveCip('Drive: eşitleniyor…', 'bekle');
+  try {
+    await kaydetSimdi();
+    const sonuc = await Drive.esitle(
+      () => ({ veri: { ...S, doc: editor.getJSON(), cihaz: cihazAdi() }, guncelleme: S.guncelleme }),
+      drivedenUygula,
+      catismaSor,
+    );
+    const zaman = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    if (sonuc === 'iptal') driveCip('Drive: karar bekliyor', 'bekle');
+    else driveCip('Drive ✓ ' + zaman, 'ok');
+    if (sonuc === 'alindi') bildir("Diğer cihazdaki son hal Drive'dan alındı.");
+  } catch (e) {
+    console.error(e);
+    if (e.kod === 'token') { tokenBekliyor = true; driveCip('Drive: eşitlemek için dokun', 'bekle'); }
+    else driveCip('Drive: hata — tekrar denenecek', 'hata');
+  }
+}
+window.__driveDegisti = () => { clearTimeout(driveZam); driveZam = setTimeout(() => driveEsitle(false), 30000); };
+document.addEventListener('pointerdown', (e) => {
+  if (!tokenBekliyor || e.target.closest('#drive-cip')) return;
+  tokenBekliyor = false;
+  driveEsitle(true);
+}, true);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && Drive.durum().bagli && Drive.tokenGecerli()) driveEsitle(false); });
+window.addEventListener('online', () => driveEsitle(false));
+setInterval(() => { if (document.visibilityState === 'visible') driveEsitle(false); }, 120000);
+
+function drivePenceresi() {
+  const d = Drive.durum();
+  if (!Drive.CLIENT_ID) {
+    modalAc(`<h2>Google Drive</h2><p>Drive eşitlemesi kurulum aşamasında. Kurulunca tez her değişiklikte Drive'daki "Tez Masası" klasörüne kaydedilecek ve telefonla bilgisayar arasında eşitlenecek.</p><p class="soluk kucuk">O zamana kadar cihazlar arası aktarım için Yedek → Yedeği indir / Yedekten yükle kullanın.</p><div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`);
+    return;
+  }
+  modalAc(`<h2>Google Drive</h2>
+    ${d.bagli ? `<p>Bağlı. Tez, Drive'ınızdaki <b>Tez Masası</b> klasöründe tek dosya olarak duruyor. Değişiklikler 30 sn içinde gönderilir; diğer cihaz açılınca ya da 2 dakikada bir kontrol edilir.</p>
+      <p class="soluk kucuk">Son eşitleme: ${d.sonEsitleme ? saat(d.sonEsitleme) : '—'}</p>
+      <div class="dikey"><button class="birincil" data-d="esitle">Şimdi eşitle</button>
+      <a class="ikincil dugme-etiket" href="${Drive.klasorAdresi()}" target="_blank" rel="noopener">Drive klasörünü aç</a>
+      <button class="tehlike" data-d="kes">Bağlantıyı kes</button></div>`
+    : `<p>Bağlanınca tez Google Drive'ınızdaki <b>Tez Masası</b> klasörüne kaydedilir ve telefonla bilgisayar arasında kendiliğinden eşitlenir.</p>
+      <p class="soluk kucuk">Uygulama Drive'da yalnızca kendi oluşturduğu dosyayı görebilir; diğer dosyalarınıza erişemez. Her iki cihazda da aynı Google hesabıyla bağlanın.</p>
+      <div class="dikey"><button class="birincil" data-d="baglan">Google hesabıyla bağlan</button></div>`}
+    <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+    m.addEventListener('click', async (e) => {
+      const k = e.target.dataset.d;
+      if (!k) return;
+      if (k === 'baglan') {
+        try { await Drive.tokenAl(true); } catch (err) { bildir('Bağlanılamadı: ' + err.message); return; }
+        const st = Drive.durum();
+        localStorage.setItem('drive', JSON.stringify({ ...st, bagli: true }));
+        kapat(); await driveEsitle(true); bildir("Drive'a bağlandı.");
+      }
+      if (k === 'esitle') { kapat(); await driveEsitle(true); }
+      if (k === 'kes') {
+        if (!(await onay("Drive bağlantısı kesilecek. Tez bu cihazda ve Drive'da durmaya devam eder; sadece eşitleme durur.", 'Bağlantıyı kes'))) return;
+        Drive.baglantiyiKes(); kapat(); driveEsitle(false);
+      }
+    });
+  });
+}
+
 // ---------- kaynak penceresi ----------
 const MAHKEMELER = ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlık Mahkemesi', 'Bölge Adliye Mahkemesi', 'Bölge İdare Mahkemesi', 'Y.', 'Dnş.', 'AYM', 'BAM', 'BİM', ''];
 const ALANLAR = {
@@ -922,7 +1030,7 @@ const IKON = {
 function arayuz() {
   document.body.innerHTML = `
   <header class="ust">
-    <div class="marka"><div class="logo">T</div><div><div class="ad">Tez Masası</div><div class="alt-ad" id="tez-adi"></div></div></div>
+    <div class="marka"><div class="logo">T</div><div><div class="ad">Tez Masası</div><div class="alt-ad" id="tez-adi"></div></div><button id="drive-cip" class="drive-cip" data-komut="drive" title="Google Drive eşitleme">Drive</button></div>
     <div class="arac" role="toolbar" aria-label="Biçim">
       <button class="vurgu" data-komut="dipnot" title="İmlecin olduğu yere dipnot ekle">¹ Dipnot</button>
       <button id="ses-btn" class="ses" data-komut="ses" title="Konuşarak yaz">${IKON.mik}<span>Konuş</span></button>
@@ -1010,6 +1118,7 @@ function komut(k) {
     case 'dipnot': dipnotPenceresi(null, null); break;
     case 'sekil': sekilPenceresi(null, null); break;
     case 'ocr': ocrPenceresi(); break;
+    case 'drive': drivePenceresi(); break;
     case 'ses': sesBaslat(); break;
     case 'bold': c.toggleBold().run(); break;
     case 'italic': c.toggleItalic().run(); break;
@@ -1121,6 +1230,7 @@ async function baslat() {
     if (kayit && (await oku('sonSurumGunu')) !== gun) { await surumEkle(kayit, 'Günlük otomatik'); await yaz('sonSurumGunu', gun); }
   } catch (e) {}
   kaliciIste();
+  driveEsitle(false);
 }
 
 baslat();

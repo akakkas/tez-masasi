@@ -146,3 +146,5 @@ figure.sekil img{max-width:100%;display:inline-block}
 .sekil-onizleme img{max-width:100%;max-height:280px;object-fit:contain}
 input[type=range]{min-height:auto;padding:0;border:0}
 .kayit-hata{position:sticky;top:0;z-index:70;background:#B3261E;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;font-weight:600}.kayit-hata span{flex:1}.kayit-hata .kucuk-btn{color:#fff}
+.drive-cip{margin-left:8px;border:1px solid #4A5B80;background:transparent;color:#C9D2E3;border-radius:14px;padding:4px 10px;font-size:12px;min-height:30px;white-space:nowrap}
+.drive-cip.ok{color:#9BE3B8;border-color:#3F7F5B}.drive-cip.bekle{color:#F6D98A;border-color:#8F7A3A}.drive-cip.hata{color:#FFB4AB;border-color:#9B4A44}
