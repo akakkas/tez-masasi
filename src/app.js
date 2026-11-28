@@ -581,6 +581,8 @@ function driveCip(t, tur) {
   c.className = 'drive-cip' + (tur ? ' ' + tur : '');
 }
 let tokenBekliyor = false;
+let sonDriveHatasi = '';
+let driveHataSayisi = 0;
 let driveZam = null;
 async function drivedenUygula(v) {
   await surumEkle({ ...S, doc: editor.getJSON() }, "Drive'dan almadan önce (" + cihazAdi() + ')');
@@ -631,9 +633,16 @@ async function driveEsitle(etkilesimli) {
     if (sonuc === 'alindi') bildir("Diğer cihazdaki son hal Drive'dan alındı.");
   } catch (e) {
     console.error(e);
-    if (e.kod === 'token') { tokenBekliyor = true; driveCip('Drive: eşitlemek için dokun', 'bekle'); }
-    else driveCip('Drive: hata — tekrar denenecek', 'hata');
+    if (e.kod === 'token') { tokenBekliyor = true; driveCip('Drive: eşitlemek için dokun', 'bekle'); return; }
+    sonDriveHatasi = (e && e.message) || String(e);
+    driveHataSayisi++;
+    // Uygulama arka plana alınırken kesilen istekler de buraya düşer: sessizce yeniden dene
+    if (driveHataSayisi <= 3) { driveCip('Drive: yeniden deneniyor…', 'bekle'); setTimeout(() => driveEsitle(false), 15000 * driveHataSayisi); }
+    else driveCip('Drive: eşitlenemedi (dokun)', 'hata');
+    return;
   }
+  driveHataSayisi = 0;
+  sonDriveHatasi = '';
 }
 window.__driveDegisti = () => { clearTimeout(driveZam); driveZam = setTimeout(() => driveEsitle(false), 30000); };
 document.addEventListener('pointerdown', (e) => {
@@ -641,7 +650,7 @@ document.addEventListener('pointerdown', (e) => {
   tokenBekliyor = false;
   driveEsitle(true);
 }, true);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && Drive.durum().bagli && Drive.tokenGecerli()) driveEsitle(false); });
+document.addEventListener('visibilitychange', () => { if (Drive.durum().bagli && Drive.tokenGecerli()) driveEsitle(false); });
 window.addEventListener('online', () => driveEsitle(false));
 setInterval(() => { if (document.visibilityState === 'visible') driveEsitle(false); }, 120000);
 
@@ -654,6 +663,7 @@ function drivePenceresi() {
   modalAc(`<h2>Google Drive</h2>
     ${d.bagli ? `<p>Bağlı. Tez, Drive'ınızdaki <b>Tez Masası</b> klasöründe tek dosya olarak duruyor. Değişiklikler 30 sn içinde gönderilir; diğer cihaz açılınca ya da 2 dakikada bir kontrol edilir.</p>
       <p class="soluk kucuk">Son eşitleme: ${d.sonEsitleme ? saat(d.sonEsitleme) : '—'}</p>
+      ${sonDriveHatasi ? `<p class="kirmizi kucuk">Son hata: ${esc(sonDriveHatasi)}</p>` : ''}
       <div class="dikey"><button class="birincil" data-d="esitle">Şimdi eşitle</button>
       <a class="ikincil dugme-etiket" href="${Drive.klasorAdresi()}" target="_blank" rel="noopener">Drive klasörünü aç</a>
       <button class="tehlike" data-d="kes">Bağlantıyı kes</button></div>`
