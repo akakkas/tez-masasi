@@ -583,18 +583,49 @@ async function wordeAktar() {
 // ---------- konuşarak yazma ----------
 let ses = null;
 let sesAcik = false;
+// Sesli noktalama komutları (uzundan kısaya — "noktalı virgül" "nokta"dan önce yakalanmalı)
 const SES_KOMUT = [
-  [/\s*\b(nokta)\b\s*/gi, '. '], [/\s*\b(virgül)\b\s*/gi, ', '], [/\s*\biki nokta\b\s*/gi, ': '], [/\s*\bnoktalı virgül\b\s*/gi, '; '],
-  [/\s*\bsoru işareti\b\s*/gi, '? '], [/\s*\bünlem\b\s*/gi, '! '], [/\s*\btırnak aç\b\s*/gi, ' "'], [/\s*\btırnak kapat\b\s*/gi, '" '],
-  [/\s*\bparantez aç\b\s*/gi, ' ('], [/\s*\bparantez kapat\b\s*/gi, ') '],
+  ['noktalı virgül', ';'], ['iki nokta üst üste', ':'], ['iki nokta', ':'], ['soru işareti', '?'], ['ünlem işareti', '!'], ['ünlem', '!'],
+  ['tırnak aç', '“'], ['tırnak kapat', '”'], ['parantez aç', '('], ['parantez kapat', ')'], ['üç nokta', '…'], ['virgül', ','], ['nokta', '.'],
 ];
-function sesDuzelt(t) {
-  let s = ' ' + t + ' ';
-  s = s.replace(/\bnoktalı virgül\b/gi, '§NV§').replace(/\biki nokta\b/gi, '§IN§');
-  SES_KOMUT.forEach(([re, r]) => { s = s.replace(re, r); });
-  s = s.replace(/§NV§/g, '; ').replace(/§IN§/g, ': ');
-  s = s.replace(/\s+([.,;:?!)])/g, '$1').replace(/\s{2,}/g, ' ');
-  return s.trimStart();
+const buyukHarf = (c) => c.toLocaleUpperCase('tr-TR');
+// Hukuk özel adları ve kısaltmaları (ses tanıma küçük harfle verir)
+const SES_SOZLUK = ['Yargıtay', 'Danıştay', 'Anayasa Mahkemesi', 'Uyuşmazlık Mahkemesi', 'Bölge Adliye Mahkemesi', 'Ceza Genel Kurulu', 'Hukuk Genel Kurulu',
+  'Türk Ceza Kanunu', 'Ceza Muhakemesi Kanunu', 'Türk Medeni Kanunu', 'Türk Borçlar Kanunu', 'Hukuk Muhakemeleri Kanunu', 'İcra ve İflas Kanunu', 'Anayasa',
+  'Avrupa İnsan Hakları Mahkemesi', 'Avrupa İnsan Hakları Sözleşmesi', 'Cumhuriyet Başsavcılığı', 'Resmî Gazete', 'Türkiye', 'Türk',
+  'TCK', 'CMK', 'HMK', 'İİK', 'TMK', 'TBK', 'AİHM', 'AİHS', 'AYM', 'UYAP', 'CGK', 'HGK'];
+const kucuk = (x) => x.toLocaleLowerCase('tr-TR');
+const SOZLUK_RE = SES_SOZLUK.slice().sort((a, b) => b.length - a.length).map((w) => [new RegExp(`(^|[\\s(“])${kucuk(w).replace(/ /g, '\\s+')}(?=$|[\\s.,;:?!)”…'’])`, 'gu'), w]);
+let otoNokta = true;
+try { otoNokta = localStorage.getItem('otoNokta') !== '0'; } catch (e) {}
+// once: imleçten önce aynı paragrafta duran metin
+function sesDuzelt(t, once) {
+  let s = ' ' + t.trim() + ' ';
+  SES_KOMUT.forEach(([k], i) => { s = s.replace(new RegExp(`(^|\\s)${k}(?=\\s|$)`, 'giu'), `$1§${i}§`); });
+  s = s.replace(/§(\d+)§/g, (_, i) => SES_KOMUT[+i][1]);
+  s = s.replace(/\s+([.,;:?!)”…])/g, '$1').replace(/([(“])\s+/g, '$1').replace(/([.,;:?!…])(?=[^\s.,;:?!)”…])/g, '$1 ').replace(/\s{2,}/g, ' ').trim();
+  if (!s) return '';
+  const kucukS = kucuk(s);
+  let sonuc = s;
+  SOZLUK_RE.forEach(([re, w]) => {
+    let m; re.lastIndex = 0;
+    const parcalar = [];
+    while ((m = re.exec(kucukS))) parcalar.push([m.index + m[1].length, m[0].length - m[1].length]);
+    parcalar.forEach(([i, n]) => { sonuc = sonuc.slice(0, i) + w + sonuc.slice(i + n); });
+  });
+  s = sonuc;
+  if (otoNokta && !/[.,;:?!…(“]$/.test(s)) s += '.';
+  // cümle başı büyük harf: paragraf başı ya da . ? ! … sonrası
+  const oncesi = (once || '').trimEnd();
+  if (!oncesi || /[.?!…]$/.test(oncesi)) s = s.replace(/^([(“]?)(\p{L})/u, (_, a, h) => a + buyukHarf(h));
+  s = s.replace(/([.?!…]\s+[(“]?)(\p{L})/gu, (_, a, h) => a + buyukHarf(h));
+  // önceki metne göre boşluk
+  if (oncesi && once === oncesi && !/[(“]$/.test(oncesi) && !/^[.,;:?!)”…]/.test(s)) s = ' ' + s;
+  return s;
+}
+function imlecOncesi() {
+  const $f = editor.state.selection.$from;
+  return $f.parent.textBetween(0, $f.parentOffset, ' ', ' ');
 }
 function sesBaslat() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -610,19 +641,17 @@ function sesBaslat() {
       const r = e.results[i];
       const t = r[0].transcript;
       if (r.isFinal) {
-        if (/\byeni paragraf\b/i.test(t)) {
-          const parcalar = t.split(/\byeni paragraf\b/i);
+        if (/(^|\s)yeni paragraf(?=\s|$)/iu.test(t)) {
+          const parcalar = t.split(/(?:^|\s)yeni paragraf(?=\s|$)/iu);
           parcalar.forEach((p, j) => {
-            if (p.trim()) editor.chain().focus().insertContent(sesDuzelt(p)).run();
+            if (p.trim()) editor.chain().focus().insertContent(sesDuzelt(p, imlecOncesi())).run();
             if (j < parcalar.length - 1) editor.chain().focus().splitBlock().run();
           });
         } else if (/^\s*dipnot\s*$/i.test(t)) {
           dipnotPenceresi(null, null);
         } else {
-          const once = editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 1), editor.state.selection.from);
-          let metin = sesDuzelt(t);
-          if (once && !/\s/.test(once) && !/^[.,;:?!)]/.test(metin)) metin = ' ' + metin;
-          editor.chain().focus().insertContent(metin).run();
+          const metin = sesDuzelt(t, imlecOncesi());
+          if (metin) editor.chain().focus().insertContent(metin).run();
         }
       } else gecici += t;
     }
@@ -678,7 +707,7 @@ function arayuz() {
       <span id="durum" class="durum">Açılıyor…</span>
     </div>
   </header>
-  <div id="ses-bant" class="ses-bant" hidden><span class="nokta"></span> Dinliyorum… <span id="ses-gecici"></span><span class="soluk kucuk">Komutlar: nokta · virgül · iki nokta · soru işareti · yeni paragraf · dipnot</span></div>
+  <div id="ses-bant" class="ses-bant" hidden><span class="nokta"></span> Dinliyorum… <span id="ses-gecici"></span><label class="kutu kucuk"><input type="checkbox" id="oto-nokta"> Duraklayınca nokta koy</label><span class="soluk kucuk">Komutlar: nokta · virgül · iki nokta · soru işareti · ünlem · tırnak aç/kapat · parantez aç/kapat · yeni paragraf · dipnot</span></div>
   <div class="govde">
     <aside class="panel sol" id="p-plan" aria-label="Tez planı">
       <div class="panel-baslik">TEZ PLANI</div>
@@ -788,6 +817,9 @@ function olaylar() {
     if (v) editor.chain().focus().setHeading({ level: v }).run(); else editor.chain().focus().setParagraph().run();
   });
   $('#kaynak-ara').addEventListener('input', kaynaklarCiz);
+  const on = $('#oto-nokta');
+  on.checked = otoNokta;
+  on.addEventListener('change', () => { otoNokta = on.checked; try { localStorage.setItem('otoNokta', otoNokta ? '1' : '0'); } catch (e) {} });
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); kaydetSimdi(); }
     if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'd') { e.preventDefault(); dipnotPenceresi(null, null); }
@@ -834,7 +866,7 @@ async function baslat() {
     onUpdate: () => { kaydetPlanla(); hepsiniCiz(); },
     onSelectionUpdate: () => { araclarGuncelle(); clearTimeout(cizZam); cizZam = setTimeout(planCiz, 250); },
   });
-  window.__tez = { editor, S };
+  window.__tez = { editor, S, sesDuzelt, otoNoktaAyarla: (v) => { otoNokta = v; } };
   olaylar();
   hepsiniCiz();
   $('#tez-adi').textContent = S.proje.baslik || 'Selçuk SBE · Kamu Hukuku kılavuzu';
