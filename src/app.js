@@ -1308,10 +1308,41 @@ async function baslat() {
     if (kayit && (await oku('sonSurumGunu')) !== gun) { await surumEkle(kayit, 'Günlük otomatik'); await yaz('sonSurumGunu', gun); }
   } catch (e) {}
   kaliciIste();
+  const linkten = await linktenYukle(kayit);
   driveEsitle(false);
   let gordu = false;
   try { gordu = localStorage.getItem('tanitimGoruldu') === '1'; } catch (e) { /* */ }
-  if (!gordu && !kayit) tanitim();
+  if (!gordu && (!kayit || linkten)) tanitim();
+}
+
+// ?plan=ad → planlar/ad.json dosyasını sorarak yükler (önce mevcut hali sürüm olarak saklar)
+async function linktenYukle(kayit) {
+  let ad = null;
+  try { ad = new URLSearchParams(location.search).get('plan'); } catch (e) { return false; }
+  if (!ad) return false;
+  const temizle = () => { try { history.replaceState(null, '', location.pathname); } catch (e) { /* */ } };
+  if (!/^[a-z0-9-]{1,60}$/.test(ad)) { temizle(); return false; }
+  try {
+    const r = await fetch(`planlar/${ad}.json`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('yok');
+    const v = await r.json();
+    if (!v.doc || !v.proje) throw new Error('biçim');
+    const dolu = kayit && editor.getText().trim().length > 200;
+    const soru = dolu
+      ? 'Bu linkte hazır bir tez planı var. Yüklenirse ekrandaki metin değişir; şu anki hali önce Sürümler’e kaydedilir. Yüklensin mi?'
+      : 'Bu linkte hazır bir tez planı var (bölüm başlıkları, notlar ve kaynaklar). Yüklensin mi?';
+    temizle();
+    if (!(await onay(soru, 'Yükle', 'Vazgeç'))) return false;
+    if (kayit) await surumEkle({ ...S, doc: editor.getJSON() }, 'Plan yüklemeden önce');
+    veriyiYukle(v);
+    await kaydetSimdi();
+    bildir('Plan yüklendi.');
+    return true;
+  } catch (e) {
+    temizle();
+    bildir('Linkteki plan açılamadı.');
+    return false;
+  }
 }
 
 baslat();
