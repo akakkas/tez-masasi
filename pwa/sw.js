@@ -1,5 +1,5 @@
 // Çevrimdışı çalışma: önce ağ (3 sn), yoksa önbellek. Sadece sağlam yanıtlar önbelleğe yazılır.
-const ONBELLEK = 'tez-masasi-v16';
+const ONBELLEK = 'tez-masasi-v17';
 const DOSYALAR = ['./', './index.html', './manifest.webmanifest', './ikon-192.png', './ikon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -29,7 +29,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith(
-    zamanAsimli(e.request, 3000)
+    zamanAsimli(e.request, u.pathname.includes('/planlar/') ? 15000 : 3000)
       .then((r) => {
         if (r.ok && r.type === 'basic') { const k = r.clone(); caches.open(ONBELLEK).then((c) => c.put(e.request, k)); return r; }
         return caches.match(e.request).then((c) => c || r);

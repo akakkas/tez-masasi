@@ -198,7 +198,7 @@ window.addEventListener('beforeunload', () => { if (editor) kaydetSimdi(); });
 // ---------- modal ----------
 const yigin = [];
 let geriBekleyen = 0;
-function modalAc(html, kur) {
+function modalAc(html, kur, kapaninca) {
   const kap = document.createElement('div');
   kap.className = 'modal-arka';
   kap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
@@ -210,6 +210,7 @@ function modalAc(html, kur) {
     if (kapandi) return;
     kapandi = true;
     kap.remove(); yigin.splice(yigin.indexOf(kap), 1);
+    if (kapaninca) { try { kapaninca(); } catch (e) { /* */ } }
     if (geriden !== true) { try { if (history.state && history.state.modal) { geriBekleyen++; history.back(); } } catch (e) { /* */ } }
   };
   kap.__kapat = kapat;
@@ -229,9 +230,9 @@ window.addEventListener('popstate', () => {
 function onay(mesaj, evet = 'Evet', hayir = 'Vazgeç') {
   return new Promise((res) => {
     modalAc(`<h2>Emin misiniz?</h2><p>${mesaj}</p><div class="butonlar"><button class="ikincil" data-h>${hayir}</button><button class="birincil" data-e>${evet}</button></div>`, (m, kapat) => {
-      $('[data-e]', m).onclick = () => { kapat(); res(true); };
-      $('[data-h]', m).onclick = () => { kapat(); res(false); };
-    });
+      $('[data-e]', m).onclick = () => { res(true); kapat(); };
+      $('[data-h]', m).onclick = () => { res(false); kapat(); };
+    }, () => res(false));
   });
 }
 function bildir(t) {
@@ -914,10 +915,18 @@ const dosyaTarih = () => { const d = new Date(); const z = (n) => String(n).padS
 function yedekPenceresi() {
   modalAc(`<h2>Yedek</h2>
     <p>Tezin tamamı (metin, dipnotlar, kaynaklar, tez bilgileri) tek dosyada. Bu dosyayla başka cihazda kaldığınız yerden devam edebilirsiniz.</p>
-    <p class="soluk kucuk">Drive ile otomatik eşitleme bir sonraki sürümde geliyor. O zamana kadar haftada bir yedek indirmeniz önerilir.</p>
+    <p class="soluk kucuk">Drive bağlıysa tez kendiliğinden eşitlenir. Ek güvence için ayda bir yedek indirmeniz önerilir.</p>
     <div class="satir-buton"><button class="birincil" data-indir>Yedeği indir (.json)</button>
     <label class="ikincil dugme-etiket">Yedekten yükle<input type="file" accept=".json,application/json" data-yukle hidden></label></div>
+    <label class="alan">Hazır plan kodu (size verildiyse)<input data-plan placeholder="ör. infaz-plani" autocapitalize="off" autocomplete="off"></label>
+    <div class="satir-buton"><button class="ikincil" data-plan-yukle>Hazır planı yükle</button></div>
     <div class="butonlar"><button class="ikincil" data-kapat>Kapat</button></div>`, (m, kapat) => {
+    $('[data-plan-yukle]', m).onclick = async () => {
+      const ad = ($('[data-plan]', m).value || '').trim().toLowerCase();
+      if (!ad) return;
+      kapat();
+      await planYukle(ad, true);
+    };
     $('[data-indir]', m).onclick = async () => {
       await kaydetSimdi();
       indir(new Blob([JSON.stringify({ tezMasasi: 1, ...S, doc: editor.getJSON() })], { type: 'application/json' }), `tez-yedek_${dosyaTarih()}.json`);
@@ -1316,31 +1325,56 @@ async function baslat() {
 }
 
 // ?plan=ad → planlar/ad.json dosyasını sorarak yükler (önce mevcut hali sürüm olarak saklar)
+const iosMu = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const uygulamaModu = () => { try { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; } catch (e) { return false; } };
+
 async function linktenYukle(kayit) {
   let ad = null;
   try { ad = new URLSearchParams(location.search).get('plan'); } catch (e) { return false; }
   if (!ad) return false;
-  const temizle = () => { try { history.replaceState(null, '', location.pathname); } catch (e) { /* */ } };
-  if (!/^[a-z0-9-]{1,60}$/.test(ad)) { temizle(); return false; }
+  try { history.replaceState(null, '', location.pathname); } catch (e) { /* */ }
+  if (!/^[a-z0-9-]{1,60}$/.test(ad)) return false;
+  // iPhone: Safari ile ana ekran uygulamasının hafızası ayrı; önce ana ekrana eklenmeli
+  if (iosMu() && !uygulamaModu()) {
+    await new Promise((res) => modalAc(`<h2>Önce ana ekrana ekleyin</h2>
+      <p>iPhone'da Safari'de yüklenen tez, ana ekrandaki uygulamaya geçmez. Bu yüzden:</p>
+      <ol><li>Alttaki <b>Paylaş</b> düğmesine, sonra <b>Ana Ekrana Ekle</b>'ye dokunun.</li>
+      <li>Ana ekrandaki <b>Tez Masası</b> simgesinden açın.</li>
+      <li><b>Diğer → Yedek indir / yükle</b> penceresinde <b>Hazır plan kodu</b> kutusuna <b>${esc(ad)}</b> yazıp <b>Hazır planı yükle</b>'ye dokunun.</li></ol>
+      <div class="butonlar"><button class="birincil" data-kapat>Anladım</button></div>`, null, res));
+    return false;
+  }
+  return planYukle(ad, !!kayit);
+}
+
+async function planYukle(ad, veriVar) {
+  if (!/^[a-z0-9-]{1,60}$/.test(ad)) { bildir('Plan kodu geçersiz.'); return false; }
+  let v;
   try {
     const r = await fetch(`planlar/${ad}.json`, { cache: 'no-store' });
     if (!r.ok) throw new Error('yok');
-    const v = await r.json();
-    if (!v.doc || !v.proje) throw new Error('biçim');
-    const dolu = kayit && editor.getText().trim().length > 200;
-    const soru = dolu
-      ? 'Bu linkte hazır bir tez planı var. Yüklenirse ekrandaki metin değişir; şu anki hali önce Sürümler’e kaydedilir. Yüklensin mi?'
-      : 'Bu linkte hazır bir tez planı var (bölüm başlıkları, notlar ve kaynaklar). Yüklensin mi?';
-    temizle();
-    if (!(await onay(soru, 'Yükle', 'Vazgeç'))) return false;
-    if (kayit) await surumEkle({ ...S, doc: editor.getJSON() }, 'Plan yüklemeden önce');
+    v = await r.json();
+    if (v.tezMasasi !== 1 || !v.doc || !v.proje || !Array.isArray(v.kaynaklar)) throw new Error('biçim');
+    editor.schema.nodeFromJSON(v.doc); // bozuk belge ise burada durur, mevcut veriye dokunulmaz
+  } catch (e) {
+    bildir('Plan açılamadı. İnternet bağlantısını ve kodu kontrol edin.');
+    return false;
+  }
+  const dolu = veriVar && editor.getText().trim().length > 200;
+  const soru = dolu
+    ? 'Hazır bir tez planı yüklenecek. Ekrandaki metin değişir; şu anki hali önce Sürümler’e kaydedilir. Yüklensin mi?'
+    : 'Hazır bir tez planı var (bölüm başlıkları, notlar ve kaynaklar). Yüklensin mi?';
+  if (!(await onay(soru, 'Yükle', 'Vazgeç'))) { bildir('Plan yüklenmedi.'); return false; }
+  try {
+    if (veriVar) await surumEkle({ ...S, doc: editor.getJSON() }, 'Plan yüklemeden önce');
     veriyiYukle(v);
     await kaydetSimdi();
+    const k = $('#kaldigin'); if (k) k.hidden = true;
     bildir('Plan yüklendi.');
     return true;
   } catch (e) {
-    temizle();
-    bildir('Linkteki plan açılamadı.');
+    console.error(e);
+    bildir('Plan yüklenirken hata oluştu.');
     return false;
   }
 }
