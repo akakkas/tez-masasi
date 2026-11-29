@@ -1,4 +1,5 @@
 import { Editor, Node, Mark, mergeAttributes } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar } from './atif.js';
 import { oku, yaz, surumEkle, surumler, surumGetir, kaliciIste } from './depo.js';
@@ -101,7 +102,39 @@ const Ham = Mark.create({
   name: 'ham',
   parseHTML() { return [{ tag: 'mark.ham' }]; },
   renderHTML() { return ['mark', { class: 'ham', title: 'Ham alıntı: kendi cümlenize çevirin ya da tırnağa alın' }, 0]; },
+  // Sarı metin tırnağa alınınca (başına ve sonuna tırnak) ham işareti kendiliğinden kalkar
+  addProseMirrorPlugins() {
+    const tip = this.type;
+    return [new Plugin({ appendTransaction: (trs, eski, state) => hamTirnakTemizle(trs, state, tip) })];
+  },
 });
+
+const TIRNAK = /["“”«»„‟‘’']/;
+function hamTirnakTemizle(trs, state, tip) {
+  if (!trs.some((t) => t.docChanged)) return null;
+  const tr = state.tr;
+  state.doc.descendants((blok, bpos) => {
+    if (!blok.isTextblock) return true;
+    const ic = bpos + 1, son = bpos + blok.nodeSize - 1;
+    const parcalar = []; let p = null;
+    blok.forEach((c, o) => {
+      const bas = ic + o;
+      if (c.isText && c.marks.some((m) => m.type === tip)) {
+        if (p && p.to === bas) { p.to = bas + c.nodeSize; p.t += c.text; } else { p = { from: bas, to: bas + c.nodeSize, t: c.text }; parcalar.push(p); }
+      } else p = null;
+    });
+    for (const g of parcalar) {
+      const once = state.doc.textBetween(Math.max(ic, g.from - 3), g.from).replace(/[\s(]+$/, '').slice(-1);
+      const sonra = state.doc.textBetween(g.to, Math.min(son, g.to + 3)).replace(/^\s+/, '').slice(0, 1);
+      const t = g.t.replace(/^[\s(]+/, '').replace(/[\s.,;:!?)]+$/, '');
+      const acik = TIRNAK.test(t[0] || '') || TIRNAK.test(once);
+      const kapali = (t.length > 1 && TIRNAK.test(t.at(-1))) || TIRNAK.test(sonra);
+      if (acik && kapali) tr.removeMark(g.from, g.to, tip);
+    }
+    return false;
+  });
+  return tr.docChanged ? tr : null;
+}
 
 // ---------- kayıt ----------
 let kayitZamanlayici = null;
@@ -544,7 +577,7 @@ function ocrPenceresi() {
       }
       editor.chain().focus().insertContentAt(insertPos, icerik).run();
       kapat();
-      bildir(tur === 'ham' ? 'Ham alıntı eklendi (sarı). Kendi cümlenize çevirince "Ham" işaretini kaldırın.' : 'Alıntı eklendi.');
+      bildir(tur === 'ham' ? 'Ham alıntı eklendi (sarı). Tırnağa alınca ya da "Ham" düğmesiyle kalkar.' : 'Alıntı eklendi.');
     });
   });
 }
