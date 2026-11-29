@@ -661,6 +661,7 @@ async function driveEsitle(etkilesimli) {
       catismaSor,
     );
     const zaman = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    if (sonuc === 'alindi') durum("Drive'dan alındı", true);
     if (sonuc === 'iptal') driveCip('Drive: karar bekliyor', 'bekle');
     else driveCip('Drive ✓ ' + zaman, 'ok');
     if (sonuc === 'alindi') bildir("Diğer cihazdaki son hal Drive'dan alındı.");

@@ -11,7 +11,8 @@ button{cursor:pointer}
 .marka{display:flex;align-items:center;gap:10px;min-width:0}
 .logo{width:34px;height:34px;border-radius:8px;background:var(--bordo);display:flex;align-items:center;justify-content:center;font-weight:700}
 .ad{font-weight:600}.alt-ad{font-size:12px;color:#C9D2E3;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.arac{display:flex;gap:4px;align-items:center;flex:1;flex-wrap:wrap;justify-content:center}
+.arac{display:flex;gap:4px;align-items:center;order:3;flex-basis:100%;flex-wrap:wrap;justify-content:flex-start}
+.marka{flex:1}
 .arac button,.sag-arac button{min-height:38px;min-width:38px;padding:0 10px;border-radius:8px;border:1px solid #4A5B80;background:transparent;color:#fff;display:inline-flex;align-items:center;gap:6px;justify-content:center}
 .arac button.aktif{background:#fff;color:var(--lacivert)}
 .arac button.vurgu{background:var(--bordo);border-color:var(--bordo);font-weight:600}

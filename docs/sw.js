@@ -1,5 +1,5 @@
 // Çevrimdışı çalışma: önce ağ (3 sn), yoksa önbellek. Sadece sağlam yanıtlar önbelleğe yazılır.
-const ONBELLEK = 'tez-masasi-v13';
+const ONBELLEK = 'tez-masasi-v14';
 const DOSYALAR = ['./', './index.html', './manifest.webmanifest', './ikon-192.png', './ikon-512.png'];
 
 self.addEventListener('install', (e) => {
