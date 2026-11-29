@@ -166,7 +166,7 @@ export async function wordOlustur({ proje, doc, kaynaklar }) {
   const p = proje || {};
   const bos = () => new Paragraph({ children: [] });
   // Dış kapak (Ek-4): kurum satırları 14 punto koyu 1,5 satır; tez adı 16 koyu; Ad SOYAD; DOKTORA TEZİ 14; Danışman; en altta Şehir-Yıl 12 koyu
-  const satir = (t, size, o = {}) => new Paragraph({ alignment: AlignmentType.CENTER, spacing: { line: o.line || SATIR_15, before: o.before || 0, after: o.after || 0 }, children: [run(t, { b: o.b !== false, size })] });
+  const satir = (t, size, o = {}) => new Paragraph({ alignment: AlignmentType.CENTER, spacing: { line: o.line || SATIR_15, lineRule: LineRuleType.AUTO, before: o.before || 0, after: o.after || 0 }, children: [run(t, { b: o.b !== false, size })] });
   const kapakYap = (ic) => [
     satir('T.C.', 28), satir('SELÇUK ÜNİVERSİTESİ', 28), satir('SOSYAL BİLİMLER ENSTİTÜSÜ', 28),
     satir(`${buyuk(p.anabilim || 'Kamu Hukuku')} ANABİLİM DALI`, 28),
