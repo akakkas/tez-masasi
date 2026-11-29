@@ -444,7 +444,7 @@ function sekilPenceresi(pos, attrs) {
   const a = { src: '', baslik: '', kaynak: '', genislik: 100, ...(attrs || {}) };
   const insertPos = editor.state.selection.to;
   modalAc(`<h2>${duzenle ? 'Şekli düzenle' : 'Şekil / resim ekle'}</h2>
-    <label class="ikincil dugme-etiket">${a.src ? 'Resmi değiştir' : 'Resim seç ya da fotoğraf çek'}<input type="file" accept="image/*" data-dosya hidden></label>
+    <div class="satir-buton"><label class="ikincil dugme-etiket">${IKON.kamera} Fotoğraf çek<input type="file" accept="image/*" capture="environment" data-dosya hidden></label><label class="ikincil dugme-etiket">${a.src ? 'Resmi değiştir' : 'Galeriden seç'}<input type="file" accept="image/*" data-dosya hidden></label></div>
     <div class="sekil-onizleme" data-onizleme>${a.src ? `<img src="${a.src}" alt="">` : '<span class="soluk kucuk">Henüz resim seçilmedi</span>'}</div>
     <label class="alan">Şekil başlığı (resmin üstünde yazar)<input data-a="baslik" value="${esc(a.baslik)}" placeholder="ör. Suç tiplerinin dağılımı"></label>
     <label class="alan">Kaynak (resmin altında yazar, isteğe bağlı)<input data-a="kaynak" value="${esc(a.kaynak)}" placeholder="ör. Adalet İstatistikleri 2025, s. 12"></label>
@@ -456,13 +456,13 @@ function sekilPenceresi(pos, attrs) {
       a[k] = k === 'genislik' ? +e.target.value : e.target.value;
       if (k === 'genislik') { $('[data-gen]', m).textContent = a.genislik + '%'; const im = $('[data-onizleme] img', m); if (im) im.style.width = a.genislik + '%'; }
     });
-    $('[data-dosya]', m).onchange = async (e) => {
+    m.querySelectorAll('[data-dosya]').forEach((g) => g.onchange = async (e) => {
       const f = e.target.files[0];
       if (!f) return;
       $('[data-onizleme]', m).innerHTML = '<span class="soluk kucuk">Hazırlanıyor…</span>';
       try { a.src = await resmiKucult(f); $('[data-onizleme]', m).innerHTML = `<img src="${a.src}" alt="" style="width:${a.genislik}%">`; }
       catch (err) { $('[data-onizleme]', m).innerHTML = '<span class="kirmizi">Bu dosya resim olarak okunamadı.</span>'; }
-    };
+    });
     $('[data-kaydet]', m).onclick = () => {
       if (!a.src) { bildir('Önce bir resim seçin.'); return; }
       if (!a.baslik.trim()) { bildir('Kılavuz her şekle başlık ister.'); return; }
@@ -481,7 +481,7 @@ function ocrPenceresi() {
   const d = { metin: '', sourceId: '', sayfa: '' };
   modalAc(`<h2>Fotoğraftan metin</h2>
     <p class="soluk kucuk">Basılı sayfanın fotoğrafını çekin ya da seçin. Sadece alıntılayacağınız kısmı kırparak çekerseniz daha iyi okur. Okuma telefonda yapılır, fotoğraf hiçbir yere gönderilmez.</p>
-    <label class="birincil dugme-etiket" style="color:#fff;background:var(--bordo);border:0">${IKON.kamera} Fotoğraf çek / seç<input type="file" accept="image/*" data-dosya hidden></label>
+    <div class="satir-buton"><label class="birincil dugme-etiket" style="color:#fff;background:var(--bordo);border:0">${IKON.kamera} Fotoğraf çek<input type="file" accept="image/*" capture="environment" data-dosya hidden></label><label class="ikincil dugme-etiket">Galeriden seç<input type="file" accept="image/*" data-dosya hidden></label></div>
     <div class="sekil-onizleme" data-onizleme><span class="soluk kucuk">Henüz fotoğraf yok</span></div>
     <div class="soluk kucuk" data-durum></div>
     <label class="alan">Okunan metin — kontrol edip düzeltin<textarea rows="7" data-metin placeholder="Okunan metin burada çıkacak"></textarea></label>
@@ -499,7 +499,7 @@ function ocrPenceresi() {
     $('[data-metin]', m).addEventListener('input', (e) => { d.metin = e.target.value; });
     m.addEventListener('input', (e) => { if (e.target.dataset.k) d[e.target.dataset.k] = e.target.value; });
     m.addEventListener('change', (e) => { if (e.target.dataset.k) d[e.target.dataset.k] = e.target.value; });
-    $('[data-dosya]', m).onchange = async (e) => {
+    m.querySelectorAll('[data-dosya]').forEach((g) => g.onchange = async (e) => {
       const f = e.target.files[0];
       if (!f) return;
       let gorsel;
@@ -518,7 +518,7 @@ function ocrPenceresi() {
         console.error(err);
         durumY(/claude|usercontent/.test(location.hostname) ? 'Fotoğraftan metin bu önizlemede çalışmaz; akakkas.github.io/tez-masasi adresinde çalışır.' : 'Okuma başlatılamadı. İlk kullanımda internet gerekir.');
       }
-    };
+    });
     m.addEventListener('click', (e) => {
       const tur = e.target.dataset.ekle;
       if (!tur) return;
