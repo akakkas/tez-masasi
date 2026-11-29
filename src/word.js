@@ -2,7 +2,7 @@ import {
   Document, Packer, Paragraph, TextRun, FootnoteReferenceRun, AlignmentType, HeadingLevel,
   Header, PageNumber, ImageRun, NumberFormat, TableOfContents, PageBreak, TabStopType, LineRuleType,
 } from 'docx';
-import { tumDipnotlar, kaynakca, buyuk, kullanilanKaynaklar } from './atif.js';
+import { tumDipnotlar, kaynakca, buyuk, kullanilanKaynaklar, stilAyarla } from './atif.js';
 
 const CM = 567; // 1 cm = 567 twip
 const SATIR_15 = 360; // 1,5 satır
@@ -64,6 +64,7 @@ function resimBoyutu(b) {
 const metinKelime = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
 
 export async function wordOlustur({ proje, doc, kaynaklar }) {
+  stilAyarla(proje && proje.atifStili);
   const dnVeri = dipnotlariTopla(doc);
   const dnMetin = tumDipnotlar(dnVeri, kaynaklar);
   const footnotes = {};

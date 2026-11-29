@@ -1,5 +1,5 @@
 // Çevrimdışı çalışma: önce ağ (3 sn), yoksa önbellek. Sadece sağlam yanıtlar önbelleğe yazılır.
-const ONBELLEK = 'tez-masasi-v17';
+const ONBELLEK = 'tez-masasi-v18';
 const DOSYALAR = ['./', './index.html', './manifest.webmanifest', './ikon-192.png', './ikon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -7,7 +7,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== ONBELLEK).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== ONBELLEK && k.replace(/v\d+$/, '') === ONBELLEK.replace(/v\d+$/, '')).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 function zamanAsimli(istek, ms) {

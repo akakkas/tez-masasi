@@ -1,6 +1,14 @@
 // Atıf motoru — Selçuk Üniversitesi SBE Kamu Hukuku / Özel Hukuk tez kılavuzu (kamu hukuku usulü)
 // Çıktı "parça" dizisidir: [{t:'metin', b:true(koyu)}] — hem ekranda hem Word'de aynı kullanılır.
 
+import * as ISNAD from './isnad.js';
+
+// Atıf stili: 'selcuk' (varsayılan) | 'isnad'. Uygulama tez bilgisinden ayarlar.
+export const STILLER = { selcuk: 'Selçuk SBE kılavuzu', isnad: 'İSNAD 2. Edisyon (dipnotlu)' };
+let STIL = 'selcuk';
+export const stilAyarla = (s) => { STIL = s === 'isnad' ? 'isnad' : 'selcuk'; };
+export const stil = () => STIL;
+
 export const TURLER = {
   kitap: 'Kitap / şerh',
   makale: 'Makale',
@@ -189,6 +197,7 @@ function kalemParcalari(kalem, kutuphane, havuz, gorulen) {
 
 // Bir dipnotun tam metni. dipnot = {aciklama, kalemler:[{sourceId, sayfa, onEk, aktaran:{sourceId, sayfa}}]}
 export function dipnotParcalari(dipnot, kutuphane, gorulen, havuz) {
+  if (STIL === 'isnad') return ISNAD.dipnotParcalari(dipnot, kutuphane, gorulen);
   havuz = havuz || kutuphane;
   const out = [];
   const aciklama = (dipnot.aciklama || '').trim();
@@ -229,6 +238,7 @@ export function kullanilanKaynaklar(dipnotlar, aktaranDahil = false) {
 
 // Belge sırasındaki tüm dipnotları işler
 export function tumDipnotlar(dipnotlar, kutuphane) {
+  if (STIL === 'isnad') return ISNAD.tumDipnotlar(dipnotlar, kutuphane);
   const gorulen = new Set();
   const kullanilan = kullanilanKaynaklar(dipnotlar, true);
   const havuz = kutuphane.filter((s) => kullanilan.has(s.id));
@@ -236,6 +246,7 @@ export function tumDipnotlar(dipnotlar, kutuphane) {
 }
 
 export function kaynakcaParcalari(src, havuz) {
+  if (STIL === 'isnad') return ISNAD.kaynakcaParcalari(src);
   const p = [...govde(src, true), T('.')];
   if (havuz && !KAYNAKCA_DISI.includes(src.tur)) {
     const { adEkle, eserEkle } = kisaBicim(src, havuz);
@@ -249,6 +260,7 @@ export function kaynakcaParcalari(src, havuz) {
 
 // Kaynakça: okunan kaynaklar (karar, başvuru, mevzuat hariç), internet ayrı başlıkta
 export function kaynakca(kutuphane, kullanilanIdler, dipnotlar) {
+  if (STIL === 'isnad') return ISNAD.kaynakca(kutuphane, kullanilanIdler);
   const sec = kutuphane.filter((s) => !KAYNAKCA_DISI.includes(s.tur) && (!kullanilanIdler || kullanilanIdler.has(s.id)));
   const havuzId = dipnotlar ? kullanilanKaynaklar(dipnotlar, true) : kullanilanIdler;
   const havuz = havuzId ? kutuphane.filter((s) => havuzId.has(s.id)) : kutuphane;

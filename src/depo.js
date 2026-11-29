@@ -1,5 +1,5 @@
 // Cihaz içi kayıt (IndexedDB). İnternet olmadan da çalışır.
-const DB = 'tez-masasi';
+const DB = __BETA__ ? 'tez-masasi-beta' : 'tez-masasi';
 const VER = 2;
 const EN_FAZLA_SURUM = 30;
 

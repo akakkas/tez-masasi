@@ -151,3 +151,6 @@ input[type=range]{min-height:auto;padding:0;border:0}
 .drive-cip.ok{color:#9BE3B8;border-color:#3F7F5B}.drive-cip.bekle{color:#F6D98A;border-color:#8F7A3A}.drive-cip.hata{color:#FFB4AB;border-color:#9B4A44}
 .noktalar{display:flex;gap:6px;justify-content:center}.noktalar span{width:8px;height:8px;border-radius:4px;background:#C9CFDA}.noktalar span.aktif{background:var(--bordo);width:20px}
 .modal [data-icerik] p{margin:0 0 10px;line-height:1.55}.modal [data-icerik] h2{margin-bottom:10px}
+
+.deneme-rozet{position:fixed;left:8px;bottom:8px;z-index:50;background:#7A1F2B;color:#fff;font:600 11px/1 system-ui,sans-serif;letter-spacing:.06em;padding:5px 8px;border-radius:6px;opacity:.85;pointer-events:none}
+@media (max-width:899px){.deneme-rozet{bottom:auto;top:6px;left:auto;right:8px}}

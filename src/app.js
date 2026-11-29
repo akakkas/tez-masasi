@@ -1,7 +1,7 @@
 import { Editor, Node, Mark, mergeAttributes } from '@tiptap/core';
 import { Plugin } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar } from './atif.js';
+import { TURLER, ON_EKLER, tumDipnotlar, kaynakcaParcalari, duzMetin, kararAyristir, kisaYazar, stilAyarla, STILLER } from './atif.js';
 import { oku, yaz, surumEkle, surumler, surumGetir, kaliciIste } from './depo.js';
 import { wordOlustur, dipnotlariTopla } from './word.js';
 import { ocrOku } from './ocr.js';
@@ -14,7 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const bugun = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
 const kelime = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
-const parcaHTML = (parcalar) => parcalar.map((p) => (p.b ? `<b>${esc(p.t)}</b>` : esc(p.t))).join('');
+const parcaHTML = (parcalar) => parcalar.map((p) => { let h = esc(p.t); if (p.i) h = `<i>${h}</i>`; if (p.b) h = `<b>${h}</b>`; return h; }).join('');
 const saat = (ms) => new Date(ms).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // ---------- veri ----------
@@ -31,7 +31,7 @@ const VARSAYILAN_DOC = {
   ],
 };
 
-const VARSAYILAN_PROJE = () => ({ baslik: '', baslikEn: '', yazar: '', danisman: '', anabilim: 'Kamu Hukuku', bilimDali: '', sehir: 'Konya', yil: String(new Date().getFullYear()), onsoz: '', ozet: '', anahtar: '', abstract: '', keywords: '', kisaltmalar: [], destek: '' });
+const VARSAYILAN_PROJE = () => ({ baslik: '', baslikEn: '', yazar: '', danisman: '', anabilim: 'Kamu Hukuku', bilimDali: '', sehir: 'Konya', yil: String(new Date().getFullYear()), onsoz: '', ozet: '', anahtar: '', abstract: '', keywords: '', kisaltmalar: [], destek: '', atifStili: 'selcuk' });
 const S = {
   proje: VARSAYILAN_PROJE(),
   kaynaklar: [],
@@ -140,7 +140,7 @@ function hamTirnakTemizle(trs, state, tip) {
 let kayitZamanlayici = null;
 let kirli = false;
 let sonKayit = 0; // bu sekmenin bildiği en son kayıt zamanı
-const kanal = (() => { try { return new BroadcastChannel('tez-masasi'); } catch (e) { return null; } })();
+const kanal = (() => { try { return new BroadcastChannel(__BETA__ ? 'tez-masasi-beta' : 'tez-masasi'); } catch (e) { return null; } })();
 function kaydetPlanla() {
   kirli = true;
   durum('Kaydediliyor…');
@@ -712,7 +712,7 @@ function drivePenceresi() {
       if (k === 'baglan') {
         try { await Drive.tokenAl(true); } catch (err) { bildir('Bağlanılamadı: ' + err.message); return; }
         const st = Drive.durum();
-        localStorage.setItem('drive', JSON.stringify({ ...st, bagli: true }));
+        localStorage.setItem((__BETA__ ? 'b_' : '') + 'drive', JSON.stringify({ ...st, bagli: true }));
         kapat(); await driveEsitle(true); bildir("Drive'a bağlandı.");
       }
       if (k === 'esitle') { kapat(); await driveEsitle(true); }
@@ -733,7 +733,7 @@ const ALANLAR = {
   tez: [['baslik', 'Tez adı'], ['kisaAd', 'Kısa ad'], ['tezTuru', 'Tez türü', '', ['Doktora Tezi', 'Yüksek Lisans Tezi']], ['universite', 'Üniversite'], ['enstitu', 'Enstitü'], ['yayinevi', 'Yayınevi (yayımlanmışsa)'], ['sehir', 'Şehir'], ['yil', 'Yıl']],
   karar: [['mahkeme', 'Mahkeme', '', MAHKEMELER], ['il', 'İl (BAM/BİM için)', 'ör. İstanbul'], ['daire', 'Daire / Kurul', 'ör. 4. CD veya 2.HD.'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy'], ['esas', 'Esas no', 'yıl/no'], ['karar', 'Karar no', 'yıl/no'], ['rg', 'Resmî Gazete (AYM norm denetimi)', 'gg.aa.yyyy/sayı'], ['yayin', 'Yayın kaynağı', '', ['UYAP-Mevzuat', 'Kazancı', 'YKD.', 'Lexpera', 'Legalbank', 'AYM Kararlar Bilgi Bankası', '']], ['yayinDetay', 'Yayın ayrıntısı (dergi ise)', 'ör. C. 26, S. 4, 2000, s. 525-527']],
   basvuru: [['mahkeme', 'Mahkeme', '', ['AYM', 'AİHM']], ['basvuruAdi', 'Başvuru adı', 'ör. Mehmet Yılmaz Başvurusu / Öcalan/Türkiye'], ['bNo', 'Başvuru no (B. No)', 'ör. 2013/1234'], ['tarih', 'Karar tarihi', 'gg.aa.yyyy']],
-  mevzuat: [['no', 'Kanun no', 'ör. 5271'], ['baslik', 'Kanunun adı', 'ör. Ceza Muhakemesi Kanunu'], ['rgTarih', 'RG tarihi', 'gg.aa.yyyy'], ['rgSayi', 'RG sayısı']],
+  mevzuat: [['no', 'Kanun no', 'ör. 5271'], ['baslik', 'Kanunun adı', 'ör. Ceza Muhakemesi Kanunu'], ['kisaAd', 'Kısaltma (İSNAD için)', 'ör. CMK'], ['rgTarih', 'RG tarihi', 'gg.aa.yyyy'], ['rgSayi', 'RG sayısı']],
   internet: [['kurum', 'Kurum (yazar yoksa)'], ['baslik', 'Sayfa başlığı'], ['kisaAd', 'Kısa ad'], ['url', 'Adres (URL)'], ['erisim', 'Erişim tarihi', 'gg.aa.yyyy']],
 };
 const YAZARLI = ['kitap', 'makale', 'bolum', 'tez', 'internet'];
@@ -825,6 +825,8 @@ function tezBilgileriPenceresi() {
   const alan = (f, et, ph = '') => `<label class="alan">${et}<input data-p="${f}" value="${esc(p[f])}" placeholder="${esc(ph)}"></label>`;
   const metin = (f, et, sayac) => `<label class="alan">${et}${sayac ? ` <span class="sayac" data-sayac="${f}"></span>` : ''}<textarea rows="5" data-p="${f}">${esc(p[f])}</textarea></label>`;
   modalAc(`<h2>Tez bilgileri ve ön sayfalar</h2>
+    <label class="alan">Atıf stili (dipnot ve kaynakça biçimi)<select data-stil>${Object.entries(STILLER).map(([k, ad]) => `<option value="${k}"${(p.atifStili || 'selcuk') === k ? ' selected' : ''}>${ad}</option>`).join('')}</select></label>
+    <p class="soluk kucuk">Enstitünüz hangisini istiyorsa onu seçin. Değiştirince bütün dipnotlar ve kaynakça hemen yeni biçime geçer; kaynak bilgileriniz değişmez.</p>
     <div class="ikili">${alan('baslik', 'Tez başlığı (Türkçe)')}${alan('baslikEn', 'Tez başlığı (İngilizce)')}${alan('yazar', 'Hazırlayan', 'Ad SOYAD')}${alan('danisman', 'Danışman', 'Prof. Dr. Ad SOYAD')}${alan('anabilim', 'Anabilim dalı')}${alan('bilimDali', 'Bilim dalı', 'ör. Ceza ve Ceza Muhakemesi Hukuku')}${alan('sehir', 'Şehir')}${alan('yil', 'Yıl')}</div>
     ${alan('destek', 'Destek notu (iç kapakta; ör. TÜBİTAK/BAP desteği varsa)')}
     ${metin('onsoz', 'Önsöz (isteğe bağlı)')}
@@ -840,6 +842,10 @@ function tezBilgileriPenceresi() {
     const kCiz = () => {
       $('[data-kisaltmalar]', m).innerHTML = p.kisaltmalar.map((k, i) => `<div class="yazar" data-i="${i}"><input data-kk="k" value="${esc(k.k)}" placeholder="Kısaltma" style="max-width:110px"><input data-kk="a" value="${esc(k.a)}" placeholder="Açılımı"><button class="kucuk-btn" data-ksil aria-label="Sil">✕</button></div>`).join('') || '<p class="soluk kucuk">Henüz kısaltma yok.</p>';
     };
+    $('[data-stil]', m).addEventListener('change', (e) => {
+      p.atifStili = e.target.value; stilAyarla(p.atifStili); hepsiniCiz(); kaydetPlanla();
+      bildir(`Atıf stili: ${STILLER[p.atifStili]}`);
+    });
     m.addEventListener('input', (e) => {
       const el = e.target;
       if (el.dataset.p) { p[el.dataset.p] = el.value; sayac(); }
@@ -949,6 +955,7 @@ function yedekPenceresi() {
 function veriyiYukle(v, sessiz) {
   S.proje = { ...VARSAYILAN_PROJE(), ...(v.proje || {}) };
   S.kaynaklar = v.kaynaklar || [];
+  stilAyarla(S.proje.atifStili);
   // Geri al geçmişine girmesin (aksi halde "geri al" metni eski haline döndürür ama kaynaklar dönmez)
   const yeni = editor.schema.nodeFromJSON(v.doc || VARSAYILAN_DOC);
   const tr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, yeni.content).setMeta('addToHistory', false).setMeta('sessiz', !!sessiz);
@@ -1285,6 +1292,7 @@ function kaldiginYer() {
 
 async function baslat() {
   arayuz();
+  if (__BETA__) { const r = document.createElement('div'); r.className = 'deneme-rozet'; r.textContent = 'DENEME SÜRÜMÜ'; document.body.appendChild(r); }
   let kayit = null;
   try { kayit = await oku('proje'); } catch (e) { console.error(e); }
   if (kayit) {
@@ -1294,6 +1302,7 @@ async function baslat() {
     S.guncelleme = kayit.guncelleme || 0;
     sonKayit = S.guncelleme;
   }
+  stilAyarla(S.proje.atifStili);
   editor = new Editor({
     element: $('#editor'),
     extensions: [

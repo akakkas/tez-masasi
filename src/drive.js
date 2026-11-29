@@ -3,13 +3,13 @@
 export const CLIENT_ID = (typeof window !== 'undefined' && window.__TEZ_CLIENT_ID) || '783479334989-i2fnrfjpjrdt536ifr6c0l8q1ooe34jg.apps.googleusercontent.com';
 const KAPSAM = 'https://www.googleapis.com/auth/drive.file';
 const KLASOR = 'Tez Masası';
-const DOSYA = 'tez-masasi.json';
+const DOSYA = __BETA__ ? 'tez-masasi-deneme.json' : 'tez-masasi.json';
 const API = 'https://www.googleapis.com/drive/v3';
 const YUKLE = 'https://www.googleapis.com/upload/drive/v3';
 
 const ls = {
-  al: (k, v) => { try { const x = localStorage.getItem(k); return x ? JSON.parse(x) : v; } catch (e) { return v; } },
-  koy: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* */ } },
+  al: (k, v) => { try { const x = localStorage.getItem((__BETA__ ? 'b_' : '') + k); return x ? JSON.parse(x) : v; } catch (e) { return v; } },
+  koy: (k, v) => { try { localStorage.setItem((__BETA__ ? 'b_' : '') + k, JSON.stringify(v)); } catch (e) { /* */ } },
   sil: (k) => { try { localStorage.removeItem(k); } catch (e) { /* */ } },
 };
 
